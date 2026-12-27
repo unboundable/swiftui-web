@@ -1,6 +1,6 @@
 name: pr-title
-# Do not rename or move this file or take it off this branch: a ruleset of the organization requires it by path in every
-# public repository, and each open pull request there would wait for a check that cannot start.
+# Do not rename the job "Validate PR title": a ruleset of the organization requires a check of that name in every public
+# repository, so each open pull request here would wait for a check that never reports.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -11,20 +11,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check the type, the length and the end of the title
+      - name: Check the title
         env:
           TITLE: ${{ github.event.pull_request.title }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          fail() {
-            echo "::error title=pr-title::The pull request title $1"
-            exit 1
-          }
           case $AUTHOR in
             "dependabot[bot]" | "renovate[bot]" | "github-actions[bot]") exit 0 ;;
           esac
-          [[ ! $TITLE =~ [[:cntrl:]] ]] || fail "holds a control character."
-          ((${#TITLE} <= 80)) || fail "has ${#TITLE} characters, and 80 is the most."
-          [[ $TITLE != *. ]] || fail "ends with a period."
-          pattern='^(feat|fix|refactor|docs|test|chore|perf|ci|build|style|revert)(\([^()[:space:]]+\))?!?:[[:space:]]+[^[:space:]]'
-          [[ $TITLE =~ $pattern ]] || fail "needs a type and a subject, such as 'fix: draw the outer group first' or 'feat(parser): add a case'."
+          types='feat|fix|refactor|docs|test|chore|perf|ci|build|style|revert'
+          pattern="^($types)(\([^()[:space:]]+\))?!?:[[:space:]]+[^[:space:]]"
+          if [[ $TITLE =~ $pattern && ! $TITLE =~ [[:cntrl:]] && $TITLE != *. ]] && ((${#TITLE} <= 80)); then
+            exit 0
+          fi
+          echo "::error title=pr-title::A title looks like 'fix: add a case' or 'fix(parser): add a case'. It starts with one of ${types//|/, }, in lower case. Then come a scope without spaces if you want one, a colon, a space and the subject. It has at most 80 characters, no control character and no period at the end."
+          exit 1
