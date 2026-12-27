@@ -24,5 +24,5 @@ jobs:
           if [[ $TITLE =~ $pattern && ! $TITLE =~ [[:cntrl:]] && $TITLE != *. ]] && ((${#TITLE} <= 80)); then
             exit 0
           fi
-          echo "::error title=pr-title::A title looks like 'fix: add a case' or 'fix(parser): add a case'. It starts with one of ${types//|/, }, in lower case. Then come a scope without spaces if you want one, a colon, a space and the subject. It has at most 80 characters, no control character and no period at the end."
+          echo "::error title=pr-title::A title looks like 'fix: add a case' or 'fix(parser): add a case'. It starts with one of ${types//|/, }, in lower case. Then come a scope in parentheses if you want one, a ! if the change breaks callers, a colon, a space and the subject. The scope itself has no space and no parenthesis. The title has at most 80 characters, no control character and no period at the end."
           exit 1
