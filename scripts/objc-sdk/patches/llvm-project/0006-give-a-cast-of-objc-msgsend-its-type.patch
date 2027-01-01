@@ -1,0 +1,144 @@
+diff --git a/clang/lib/CodeGen/CGExprConstant.cpp b/clang/lib/CodeGen/CGExprConstant.cpp
+index 00f5797..e234bbd 100644
+--- a/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -2478,6 +2478,8 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
+     };
+ 
+     if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
++      if (llvm::Function *Typed = CGM.getTypedObjCMessenger(FD, DestType))
++        return ConstantLValue(Typed);
+       llvm::Constant *C = CGM.getRawFunctionPointer(FD);
+       if (FD->getType()->isCFIUncheckedCalleeFunctionType())
+         C = llvm::NoCFIValue::get(cast<llvm::GlobalValue>(C));
+diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
+index bd5a07c..3521d11 100644
+--- a/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -2602,6 +2602,11 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+   case CK_BlockPointerToObjCPointerCast:
+   case CK_AnyPointerToBlockPointerCast:
+   case CK_BitCast: {
++    if (const auto *Ref = dyn_cast<DeclRefExpr>(E->IgnoreParenCasts()))
++      if (const auto *FD = dyn_cast<FunctionDecl>(Ref->getDecl()))
++        if (llvm::Function *Typed = CGF.CGM.getTypedObjCMessenger(FD, DestTy))
++          return Typed;
++
+     Value *Src = Visit(E);
+     llvm::Type *SrcTy = Src->getType();
+     llvm::Type *DstTy = ConvertType(DestTy);
+diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
+index 448348d..8be773e 100644
+--- a/clang/lib/CodeGen/CGObjC.cpp
++++ b/clang/lib/CodeGen/CGObjC.cpp
+@@ -10,6 +10,7 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
++#include "CGCXXABI.h"
+ #include "CGDebugInfo.h"
+ #include "CGObjCRuntime.h"
+ #include "CodeGenFunction.h"
+@@ -4141,4 +4142,86 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
+   }
+ }
+ 
++/// One objc_msgSend cannot pass on arguments that it does not know, because
++/// WebAssembly checks the type of each call through a pointer. So a cast gives
++/// a function of exactly that type, which looks the method up and calls it.
++llvm::Function *
++CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
++                                     QualType PointerTy) {
++  if (!getTriple().isOSBinFormatWasm() || !getLangOpts().ObjC ||
++      !Messenger->getIdentifier() || !PointerTy->isFunctionPointerType())
++    return nullptr;
++  const bool IsSuper = Messenger->getName() == "objc_msgSendSuper";
++  if (!IsSuper && Messenger->getName() != "objc_msgSend")
++    return nullptr;
++  const CanQualType FnTy =
++      PointerTy->getPointeeType()->getCanonicalTypeUnqualified();
++  const auto *Proto = dyn_cast<FunctionProtoType>(FnTy);
++  if (!Proto || Proto->isVariadic() || Proto->getNumParams() < 2 ||
++      !Proto->getParamType(1)->isObjCSelType())
++    return nullptr;
++
++  SmallString<128> Name(Messenger->getName());
++  llvm::raw_svector_ostream Out(Name);
++  Out << '.';
++  getCXXABI().getMangleContext().mangleCanonicalTypeName(FnTy, Out);
++  if (llvm::Function *Made = getModule().getFunction(Name))
++    return Made;
++
++  const CGFunctionInfo &Info =
++      getTypes().arrangeFreeFunctionType(FnTy.castAs<FunctionProtoType>());
++  llvm::FunctionType *Ty = getTypes().GetFunctionType(Info);
++  auto *Fn = llvm::Function::Create(Ty, llvm::GlobalValue::InternalLinkage,
++                                    Name, &getModule());
++  SetInternalFunctionAttributes(GlobalDecl(), Fn, Info);
++
++  llvm::LLVMContext &Context = getLLVMContext();
++  llvm::IRBuilder<> Builder(llvm::BasicBlock::Create(Context, "entry", Fn));
++  const bool SRet = ReturnTypeUsesSRet(Info);
++  auto Return = [&](llvm::Value *Result) {
++    if (Ty->getReturnType()->isVoidTy())
++      Builder.CreateRetVoid();
++    else
++      Builder.CreateRet(Result);
++  };
++  SmallVector<llvm::Value *, 8> Args;
++  for (llvm::Argument &Arg : Fn->args())
++    Args.push_back(&Arg);
++  llvm::Value *Receiver = Args[SRet], *Selector = Args[SRet + 1];
++  if (IsSuper) {
++    // The method takes the receiver, the first field of struct objc_super.
++    Args[SRet] = Builder.CreateAlignedLoad(Int8PtrTy, Receiver,
++                                           getPointerAlign().getAsAlign());
++  } else {
++    auto *Nil = llvm::BasicBlock::Create(Context, "nil", Fn);
++    auto *Send = llvm::BasicBlock::Create(Context, "send", Fn);
++    Builder.CreateCondBr(Builder.CreateIsNull(Receiver), Nil, Send);
++    Builder.SetInsertPoint(Nil);
++    if (SRet) {
++      const ASTContext &C = getContext();
++      const QualType Result = Proto->getReturnType();
++      Builder.CreateMemSet(Args[0], Builder.getInt8(0),
++                           C.getTypeSizeInChars(Result).getQuantity(),
++                           C.getTypeAlignInChars(Result).getAsAlign());
++    }
++    Return(llvm::Constant::getNullValue(Ty->getReturnType()));
++    Builder.SetInsertPoint(Send);
++  }
++
++  llvm::Type *Pointers[] = {Int8PtrTy, Int8PtrTy};
++  llvm::FunctionCallee Lookup = CreateRuntimeFunction(
++      llvm::FunctionType::get(Int8PtrTy, Pointers, false),
++      IsSuper ? "objc_msgLookupSuper" : "objc_msgLookup");
++  llvm::Value *Imp = Builder.CreateCall(Lookup, {Receiver, Selector});
++  llvm::CallInst *Call = Builder.CreateCall(Ty, Imp, Args);
++  llvm::AttributeList Attrs;
++  unsigned CallingConv;
++  ConstructAttributeList(Name, Info, CGCalleeInfo(), Attrs, CallingConv,
++                         /*AttrOnCallSite=*/true, /*IsThunk=*/false);
++  Call->setAttributes(Attrs);
++  Call->setCallingConv(static_cast<llvm::CallingConv::ID>(CallingConv));
++  Return(Call);
++  return Fn;
++}
++
+ CGObjCRuntime::~CGObjCRuntime() {}
+diff --git a/clang/lib/CodeGen/CodeGenModule.h b/clang/lib/CodeGen/CodeGenModule.h
+index e0be93d..88cbcbf 100644
+--- a/clang/lib/CodeGen/CodeGenModule.h
++++ b/clang/lib/CodeGen/CodeGenModule.h
+@@ -1030,6 +1030,11 @@ public:
+   // Return the function body address of the given function.
+   llvm::Constant *GetFunctionStart(const ValueDecl *Decl);
+ 
++  /// libobjc-wasm: the function that objc_msgSend or objc_msgSendSuper stands
++  /// for when it is cast to PointerTy, or null for any other function or type.
++  llvm::Function *getTypedObjCMessenger(const FunctionDecl *Messenger,
++                                        QualType PointerTy);
++
+   /// Return a function pointer for a reference to the given function.
+   /// This correctly handles weak references, but does not apply a
+   /// pointer signature.
