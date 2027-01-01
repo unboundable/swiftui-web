@@ -15,11 +15,14 @@ static void check(int ok, const char *what) {
 typedef struct { double x, y, width, height; } Box;
 typedef struct { int only; } One;
 
-@interface Parent : NSObject
+@interface Parent : NSObject {
+@public
+    int base;
+}
 - (int)number;
 @end
 @implementation Parent
-- (int)number { return 1; }
+- (int)number { return base + 1; }
 @end
 
 @interface Child : Parent {
@@ -30,7 +33,7 @@ typedef struct { int only; } One;
 @end
 @implementation Child
 + (id)named:(const char *)name { return strcmp(name, "child") == 0 ? self : nil; }
-- (int)number { return 2; }
+- (int)number { return -1; }
 - (void)add:(int)number { sum += number; }
 - (id)same:(id)object { return object; }
 - (double)half:(double)number of:(float)other { return number / 2 + other; }
@@ -110,7 +113,8 @@ int main(void) {
     test_class();
     test_nil();
     test_exceptions(child);
-    check([child numberOfParent] == 1 && [child number] == 2, "objc_msgSendSuper runs the method of the superclass");
+    child->base = 40;
+    check([child numberOfParent] == 41 && [child number] == -1, "objc_msgSendSuper runs the method of the superclass on the same object");
     [child release];
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
