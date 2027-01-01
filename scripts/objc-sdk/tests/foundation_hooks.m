@@ -194,6 +194,34 @@ static void test_own_count(void) {
     objc_destroyWeak(&weakKept);
 }
 
+// A root class with a count of its own, as Swift's is. Its metaclass inherits from it, so the class finds its instance methods too.
+__attribute__((objc_root_class)) @interface Rooted {
+    Class isa;
+}
++ (Class)class;
+@end
+@implementation Rooted
++ (Class)class { return self; }
+- (id)retain { return self; }
+- (oneway void)release {}
+- (id)autorelease { return self; }
+- (void)_setWeaklyReferenced { tellsWeak++; }
+- (void)_noteAssociatedObjects { tellsAssociated++; }
+@end
+
+static void test_class_objects(void) {
+    static char key;
+    id class = (id)[Rooted class], weak = nil;
+    Problem *kept = [[[Problem alloc] init] autorelease];
+    tellsWeak = tellsAssociated = 0;
+    objc_setAssociatedObject(class, &key, kept, OBJC_ASSOCIATION_RETAIN);
+    objc_initWeak(&weak, class);
+    check(objc_getAssociatedObject(class, &key) == kept && weak == class, "a class has associated objects and weak references");
+    check(tellsAssociated == 0 && tellsWeak == 0, "but it is never freed, so it gets no instance method that notes them");
+    objc_destroyWeak(&weak);
+    objc_setAssociatedObject(class, &key, nil, OBJC_ASSOCIATION_RETAIN);
+}
+
 static id initial = nil;
 @interface Fragile : NSObject
 + (int)number;
@@ -332,6 +360,7 @@ int main(void) {
     test_address_is_used_again();
     phase("objects with a count of their own");
     test_own_count();
+    test_class_objects();
     phase("the types of a protocol's methods");
     test_method_types();
     phase("the forward handler");

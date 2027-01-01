@@ -41,3 +41,8 @@ int SetLevelByType(id object);  // -setLevel:, the setter of a float property, w
 // From then on -forwardedWith:and:and: gives the sum of its arguments, through the code for its type. Only Swift sends that message,
 // and no class has the method. Don't send a message of its type in an Objective-C file either: the test would pass without the patch.
 void ForwardByType(void);
+
+// Swift frees an object of its own root class without a look at Objective-C's weak references, unless the runtime told the object that it
+// has one.
+void WatchWeakly(id object);
+int WatchedIsAlive(void);

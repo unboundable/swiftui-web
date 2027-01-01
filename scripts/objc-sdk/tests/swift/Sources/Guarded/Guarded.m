@@ -65,3 +65,11 @@ void objc_forwardFrame(uint64_t *frame, uint64_t *result, int struct_result) {
     memcpy(result, &sum, sizeof sum);
 }
 void ForwardByType(void) { objc_setForwardHandler((void *)forward_by_type, NULL); }
+
+static id watched;
+void WatchWeakly(id object) { objc_initWeak(&watched, object); }
+int WatchedIsAlive(void) {
+    id found = objc_loadWeakRetained(&watched);
+    [found release];
+    return found != nil;
+}
