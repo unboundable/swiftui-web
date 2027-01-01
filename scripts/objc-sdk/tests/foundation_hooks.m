@@ -2,7 +2,8 @@
 // each thrown object once, may replace it, is not asked again by a bare @throw, and returns the function set before),
 // objc_clear_deallocating (sets every weak reference to an object that CoreFoundation frees itself to nil), and
 // _protocol_getMethodTypeEncoding (the type of a protocol's method with the class names that the public types leave out), and
-// objc_setForwardHandler (is asked for the function to call when no class has the method).
+// objc_setForwardHandler (is asked for the function to call when no class has the method), and _objc_foundation_start (runs once, before the
+// first +load). A class and each of its categories have a +load of their own, as Apple's reference of NSObject says.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,48 @@ static void check(int ok, const char *what) {
 }
 // Each phase prints its name first, so a trap names the phase that stopped.
 static void phase(const char *name) { printf("phase: %s\n", name); }
+
+static char order[16];
+static void note(char letter) { order[strlen(order)] = letter; }
+void _objc_foundation_start(void) {
+    Class known = objc_getClass("LoadedByCategory");
+    note(known && [known new] ? 'F' : '?');
+}
+@interface Loaded : NSObject
+@end
+@interface LoadedBelow : Loaded
+@end
+@implementation LoadedBelow
++ (void)load { note('b'); }
+@end
+@implementation Loaded
++ (void)load { note('a'); }
+@end
+@interface Loaded (First)
+@end
+@implementation Loaded (First)
++ (void)load { note('1'); }
+@end
+@interface Loaded (Second)
+@end
+@implementation Loaded (Second)
++ (void)load { note('2'); }
+@end
+@interface LoadedByCategory : NSObject
+@end
+@implementation LoadedByCategory
+@end
+@interface LoadedByCategory (Only)
+@end
+@implementation LoadedByCategory (Only)
++ (void)load { note('3'); }
+@end
+__attribute__((constructor)) static void construct(void) { note('c'); }
+
+static void test_loads(void) {
+    if (strcmp(order, "Fab123c")) printf("  got %s\n", order);
+    check(!strcmp(order, "Fab123c"), "the start of a Foundation, then each +load once: of a superclass, its subclass, the categories, and then the constructors");
+}
 
 @interface Problem : NSObject
 @end
@@ -437,6 +480,8 @@ static void test_forward_handler(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     void *pool = objc_autoreleasePoolPush();
+    phase("+load");
+    test_loads();
     phase("the exception preprocessor");
     test_preprocessor();
     phase("an exception of +initialize");
