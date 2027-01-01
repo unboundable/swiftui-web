@@ -27,7 +27,7 @@ typedef struct { double value; } Wrapped;
 @end
 @implementation Shape
 - (void)nothing { calls++; }
-- (signed char)small:(signed char)a and:(unsigned short)b { return (signed char)(a + b); }
+- (int)small:(signed char)a and:(unsigned short)b { return a + b; }
 - (long long)big:(long long)a { return a * 2; }
 - (float)single:(float)a { return a / 2; }
 - (double)all:(int)a big:(long long)b single:(float)c fraction:(double)d object:(id)e { return a + b + c + d + (e == self); }
@@ -70,7 +70,7 @@ static void calls(void) {
     call(shape, @selector(nothing), "vii", slots);
     check(shape->calls == 1, "a method without a result");
     slots[2] = (uint32_t)-5, slots[3] = 300;
-    check((signed char)call(shape, @selector(small:and:), "iiiii", slots) == (signed char)295, "small integers");
+    check((int32_t)call(shape, @selector(small:and:), "iiiii", slots) == 295, "small integers");
     slots[2] = (uint64_t)-3000000000LL;
     check((int64_t)call(shape, @selector(big:), "liil", slots) == -6000000000LL, "64-bit integers");
     slots[2] = slot_f(5);
@@ -95,6 +95,7 @@ static void calls(void) {
 - (double)sum:(double)a of:(long long)b and:(float)c with:(short)d;
 - (Point)corner:(Point)from;
 - (unsigned char)letter;
+- (signed char)level;
 - (double)pair:(long long)a :(long long)b;
 - (id)echo:(id)a :(id)b :(id)c :(id)d;
 - (void)refuse:(id)object;
@@ -110,6 +111,7 @@ void objc_forwardFrame(uint64_t *arguments, uint64_t *result, int is_struct) {
     if (selector == @selector(sum:of:and:with:)) *result = slot_d(as_d(arguments[2]) + (int64_t)arguments[3] + as_f(arguments[4]) + (short)arguments[5]);
     if (selector == @selector(corner:)) *(Point *)(uintptr_t)arguments[0] = (Point){ ((Point *)(uintptr_t)arguments[3])->y, 9 };
     if (selector == @selector(letter)) *result = 'x';
+    if (selector == @selector(level)) *result = (uint32_t)-1;
     if (selector == @selector(pair::)) *result = slot_d((double)((int64_t)arguments[2] + (int64_t)arguments[3]));
     if (selector == @selector(echo::::)) *result = arguments[5];
     if (selector == @selector(refuse:)) @throw as_id(arguments[2]);
@@ -130,6 +132,7 @@ static void forwards(void) {
     check(seen.is_struct && corner.x == 4 && corner.y == 9, "a struct as the result");
     expected = "iii";
     check([object letter] == 'x' && !seen.is_struct, "a small result");
+    check([object level] < 0, "a small result with a sign");
     expected = "iiiiiii";
     check([object echo:nil :nil :nil :other] == other, "four objects");
     // Don't send this one as a message: the cast alone must give the compiler the type.
@@ -155,6 +158,7 @@ static void *on_thread(void *at) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     calls();
     forwards();
     pthread_t thread;

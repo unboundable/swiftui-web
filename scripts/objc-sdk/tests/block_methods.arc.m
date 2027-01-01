@@ -14,6 +14,8 @@ static void check(int ok, const char *what) {
 
 typedef struct { double x, y; } Point;
 typedef struct { struct { double value[1]; } inner; } Wrapped;
+// Its encoding is that of a struct with one float, which comes back as the float. But clang returns this one through an address.
+typedef struct { float value; } __attribute__((aligned(16))) Padded;
 static int lives = 0;
 @interface Counted : NSObject
 @end
@@ -28,6 +30,7 @@ static int lives = 0;
 - (Point)moved:(Point)from;
 - (void)tell:(void (^)(int))callback twice:(BOOL)twice;
 - (double)unwrap:(Wrapped)value;
+- (Padded)padded;
 @end
 @implementation Base
 - (int)number { return 1; }
@@ -35,6 +38,7 @@ static int lives = 0;
 - (Point)moved:(Point)from { return from; }
 - (void)tell:(void (^)(int))callback twice:(BOOL)twice { (void)callback, (void)twice; }
 - (double)unwrap:(Wrapped)value { return value.inner.value[0]; }
+- (Padded)padded { return (Padded){ 1 }; }
 @end
 @interface Derived : Base
 @end
@@ -76,6 +80,10 @@ static void methods(void) {
         return value.inner.value[0] * 2;
     }));
     check([base unwrap:(Wrapped){ { { 2.5 } } }] == 5, "a struct whose only member is an array of one number is that number");
+    method_setImplementation(class_getInstanceMethod(Base.class, @selector(padded)), imp_implementationWithBlock(^(Base *me) { (void)me; return (Padded){ 4 }; }));
+    check([base padded].value == 4, "a struct of one number with space after it");
+    method_setImplementation(class_getInstanceMethod(Base.class, @selector(padded)), imp_implementationWithBlock(^(Base *me) { (void)me; return (Padded){ (float)step }; }));
+    check([base padded].value == 10, "and from a block that keeps a variable");
     __block int told = 0;
     [base tell:^(int value) { told = value; } twice:YES];
     check(told == 2, "a block and a BOOL");
@@ -115,6 +123,7 @@ static void *on_thread(void *wrong) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     ends();
     @autoreleasepool { methods(); }
     pthread_t threads[4];

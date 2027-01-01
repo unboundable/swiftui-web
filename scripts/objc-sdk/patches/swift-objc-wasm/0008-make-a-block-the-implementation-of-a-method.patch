@@ -28,10 +28,10 @@ index 94b9e01..b122bbe 100644
  OBJC_EXPORT const char * _Nullable ivar_getName(Ivar _Nonnull v);
 diff --git a/runtime/src/block_imp.c b/runtime/src/block_imp.c
 new file mode 100644
-index 0000000..1bb9504
+index 0000000..cf0752e
 --- /dev/null
 +++ b/runtime/src/block_imp.c
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,178 @@
 +// swift-objc-wasm — Copyright 2026 Corey Earwood and the swift-objc-wasm contributors
 +// SPDX-License-Identifier: Apache-2.0 WITH Swift-exception
 +#include "internal.h"
@@ -145,10 +145,12 @@ index 0000000..1bb9504
 +    }
 +}
 +
-+/* False for a type with more parameters than any pool has, or one of 128 bits. */
-+static bool block_type(const char *encoding, char type[static 16]) {
++/* False for a type with more parameters than any pool has, or one of 128 bits. Don't judge a result by its encoding alone: a struct
++ * with space after its one member, and a C++ class that is not trivial to copy, go to an address too, and only the block says so. For
++ * such a parameter nothing says it, and the call traps. */
++static bool block_type(const char *encoding, bool to_address, char type[static 16]) {
 +    unsigned n = 0;
-+    if (!(type[n++] = letter(encoding))) return false;
++    if (!(type[n++] = to_address ? 's' : letter(encoding))) return false;
 +    if (*type == 's') type[n++] = 'i';
 +    for (const char *p = enc_skip_offset(enc_skip_type(encoding)); *p; p = enc_skip_offset(enc_skip_type(p))) {
 +        if (n == 15) return false;
@@ -163,7 +165,7 @@ index 0000000..1bb9504
 +IMP imp_implementationWithBlock(id block) {
 +    char type[16] = "";
 +    const char *encoding = _Block_signature(block);
-+    if (!encoding || !block_type(encoding, type))
++    if (!encoding || !block_type(encoding, _Block_use_stret(block), type))
 +        _objc_fatal("libobjc-wasm: imp_implementationWithBlock() got a block of the type %s", encoding ? encoding : "(unknown)");
 +    struct Block_layout *copy = _Block_copy(block);
 +    {

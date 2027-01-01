@@ -35,7 +35,14 @@ static void phase(const char *name) { printf("phase: %s\n", name); }
 - (double)fraction { calls++; return 0.5; }
 - (float)fractionOf:(id)a { first = a; return 0.5f; }
 - (void)setFlag:(BOOL)value { flag = value; }
+- (void)count:(int[3])values { calls = values[2]; }
 @end
+@interface Target (Added)
+- (id)added;
+- (id)addedTo:(id)a;
+@end
+static id added(id self, SEL sel) { (void)sel; return self; }
+static id added_to(id self, SEL sel, id a) { (void)self, (void)sel; return a; }
 
 @protocol Work
 - (void)unknown;
@@ -83,6 +90,18 @@ int main(void) {
     target->flag = YES;
     [target performSelector:@selector(setFlag:) withObject:nil];
     check(target->flag == NO, "nil is NO as a BOOL");
+
+    phase("an array");
+    int values[3] = { 1, 2, 3 };
+    Target *counter = [[Target alloc] init];
+    [counter performSelector:@selector(count:) withObject:(id)values];
+    check(counter->calls == 3, "a parameter that is declared as an array is a pointer");
+
+    phase("methods that were added without their types");
+    class_addMethod(Target.class, @selector(added), (IMP)added, NULL);
+    class_addMethod(Target.class, @selector(addedTo:), (IMP)added_to, NULL);
+    check([target performSelector:@selector(added)] == target, "the number of objects says how to call a method without types");
+    check([target performSelector:@selector(addedTo:) withObject:a] == a, "and with one object");
 
     phase("a forwarded message");
     objc_setForwardHandler((void *)forward, NULL);

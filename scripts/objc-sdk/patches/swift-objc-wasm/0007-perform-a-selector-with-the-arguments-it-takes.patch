@@ -26,20 +26,23 @@ index 46689ba..15ae9a8 100644
          return p;
      default: return p + 1;
 diff --git a/runtime/src/perform.c b/runtime/src/perform.c
-index 4e98ff0..ffdc674 100644
+index 4e98ff0..a2ce9b7 100644
 --- a/runtime/src/perform.c
 +++ b/runtime/src/perform.c
-@@ -22,17 +22,35 @@ static enum ret_kind ret_kind_for(char c) {
+@@ -22,17 +22,40 @@ static enum ret_kind ret_kind_for(char c) {
      }
  }
  
 +/* The number of arguments after self and _cmd. */
 +static unsigned taken(id self, SEL sel, const char *types) {
 +    unsigned n = 0;
-+    for (const char *p = enc_skip_offset(enc_skip_type(types)); *p; p = enc_skip_offset(enc_skip_type(p)), n++)
-+        if (n > 3 || (n > 1 && ret_kind_for(*enc_skip_qualifiers(p)) != RK_I32))
++    for (const char *p = enc_skip_offset(enc_skip_type(types)); *p; p = enc_skip_offset(enc_skip_type(p)), n++) {
++        /* Don't refuse an array: clang writes the type that the method declares, and as a parameter an array is a pointer. */
++        char c = *enc_skip_qualifiers(p);
++        if (n > 3 || (n > 1 && c != '[' && ret_kind_for(c) != RK_I32))
 +            _objc_fatal("libobjc-wasm: -[%s %s] takes arguments (%s) that performSelector: cannot pass",
 +                        cls_name(self->isa), sel_getName(sel), types);
++    }
 +    return n < 2 ? 0 : n - 2;
 +}
 +
@@ -55,10 +58,12 @@ index 4e98ff0..ffdc674 100644
 +    IMP imp = objc_lookup_or_forward(self, self->isa, sel, true, &types);
 +    Method m = types ? NULL : class_getInstanceMethod(self->isa, sel);
 +    if (m) types = method_getTypeEncoding(m);
-+    if (!types || !*types)
++    /* Don't stop for a method that was added without its types: an app that adds one knows how many objects it takes. */
++    bool typed = types && *types;
++    if (!typed && !m)
 +        _objc_fatal("libobjc-wasm: nobody gives the types of %c[%s %s], which performSelector: needs. A forward handler sets them "
 +                    "(objc_setForwardHandler)", cls_is_meta(self->isa) ? '+' : '-', cls_name(self->isa), sel_getName(sel));
-+    enum ret_kind rk = ret_kind_for(*enc_skip_qualifiers(types));
++    enum ret_kind rk = typed ? ret_kind_for(*enc_skip_qualifiers(types)) : RK_I32;
      if (rk == RK_UNSUPPORTED)
          _objc_fatal("libobjc-wasm: -[%s %s] returns a type (%s) that performSelector: cannot call",
                      cls_name(self->isa), sel_getName(sel), types);
@@ -67,7 +72,7 @@ index 4e98ff0..ffdc674 100644
 +     * a timer or a notification, which Apple's runtime allows, and here the call would trap. */
 +    if (argc < 1) a1 = nil;
 +    if (argc < 2) a2 = nil;
-+    argc = taken(self, sel, types);
++    if (typed) argc = taken(self, sel, types);
  
  #define CALL_RET(RT, EXPR)                                                                 \
      do {                                                                                   \
