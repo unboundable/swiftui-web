@@ -1,0 +1,210 @@
+diff --git a/runtime/include/objc/runtime.h b/runtime/include/objc/runtime.h
+index cbd3975..ec84bdb 100644
+--- a/runtime/include/objc/runtime.h
++++ b/runtime/include/objc/runtime.h
+@@ -4,8 +4,8 @@
+  * runtime.h — the Objective-C runtime API (objc4 API surface), libobjc-wasm.
+  *
+  * Everything declared here exists in the library. Functions that cannot be
+- * implemented on WebAssembly (imp_implementationWithBlock, the layout of
+- * fragile classes, ...) are declared but abort with a message when called.
++ * implemented on WebAssembly (the layout of fragile classes, ...) are declared
++ * but abort with a message when called.
+  */
+ #ifndef _OBJC_RUNTIME_H_
+ #define _OBJC_RUNTIME_H_
+@@ -138,6 +138,12 @@ OBJC_EXPORT struct objc_method_description * _Nonnull method_getDescription(Meth
+ OBJC_EXPORT IMP _Nonnull method_setImplementation(Method _Nonnull m, IMP _Nonnull imp);
+ OBJC_EXPORT void method_exchangeImplementations(Method _Nonnull m1, Method _Nonnull m2);
+ 
++/* A block as a method: it takes the receiver first, and no selector. On WebAssembly each type has a fixed number of such
++ * functions (src/block_imp.c), and a program that needs more, or a type that is not there, stops with a message. */
++OBJC_EXPORT IMP _Nonnull imp_implementationWithBlock(id _Nonnull block);
++OBJC_EXPORT id _Nullable imp_getBlock(IMP _Nonnull imp);
++OBJC_EXPORT BOOL imp_removeBlock(IMP _Nonnull imp);
++
+ /* Instance variables */
+ 
+ OBJC_EXPORT const char * _Nullable ivar_getName(Ivar _Nonnull v);
+diff --git a/runtime/src/block_imp.c b/runtime/src/block_imp.c
+new file mode 100644
+index 0000000..95ba797
+--- /dev/null
++++ b/runtime/src/block_imp.c
+@@ -0,0 +1,176 @@
++// swift-objc-wasm — Copyright 2026 Corey Earwood and the swift-objc-wasm contributors
++// SPDX-License-Identifier: Apache-2.0 WITH Swift-exception
++#include "internal.h"
++#include "blocks/Block_private.h"
++OBJC_ANCHOR_INIT();
++
++/* Blocks as methods. Apple's runtime makes a new function for each block by mapping a page of code again. WebAssembly has
++ * no code pages, so the functions exist from the start: a pool of them for each type, where function n calls block n.
++ * Don't look the block up by the receiver and the selector in place of that: a message to super, or an implementation that
++ * the app replaced and still calls, would find the newer block and call itself without end. */
++
++static objc_rlock block_lock = OBJC_RLOCK_INIT;
++
++#define FUNCTION(n, TYPE, RESULT, PARAMETERS, BLOCK_PARAMETERS, ARGUMENTS) \
++    static RESULT TYPE##_##n PARAMETERS { \
++        struct Block_layout *block = TYPE##_blocks[n]; \
++        return ((RESULT (*) BLOCK_PARAMETERS)(void *)block->invoke) ARGUMENTS; \
++    }
++#define ADDRESS(n, TYPE, ...) (void *)TYPE##_##n,
++
++#define EACH_16(DO, n, ...) \
++    DO(n##0, __VA_ARGS__) DO(n##1, __VA_ARGS__) DO(n##2, __VA_ARGS__) DO(n##3, __VA_ARGS__) \
++    DO(n##4, __VA_ARGS__) DO(n##5, __VA_ARGS__) DO(n##6, __VA_ARGS__) DO(n##7, __VA_ARGS__) \
++    DO(n##8, __VA_ARGS__) DO(n##9, __VA_ARGS__) DO(n##a, __VA_ARGS__) DO(n##b, __VA_ARGS__) \
++    DO(n##c, __VA_ARGS__) DO(n##d, __VA_ARGS__) DO(n##e, __VA_ARGS__) DO(n##f, __VA_ARGS__)
++#define EACH_64(DO, n, ...) \
++    EACH_16(DO, n##0, __VA_ARGS__) EACH_16(DO, n##1, __VA_ARGS__) EACH_16(DO, n##2, __VA_ARGS__) EACH_16(DO, n##3, __VA_ARGS__)
++#define EACH_256(DO, n, ...) \
++    EACH_64(DO, n, __VA_ARGS__) \
++    EACH_16(DO, n##4, __VA_ARGS__) EACH_16(DO, n##5, __VA_ARGS__) EACH_16(DO, n##6, __VA_ARGS__) EACH_16(DO, n##7, __VA_ARGS__) \
++    EACH_16(DO, n##8, __VA_ARGS__) EACH_16(DO, n##9, __VA_ARGS__) EACH_16(DO, n##a, __VA_ARGS__) EACH_16(DO, n##b, __VA_ARGS__) \
++    EACH_16(DO, n##c, __VA_ARGS__) EACH_16(DO, n##d, __VA_ARGS__) EACH_16(DO, n##e, __VA_ARGS__) EACH_16(DO, n##f, __VA_ARGS__)
++#define EACH_1024(DO, n, ...) \
++    EACH_256(DO, n##0, __VA_ARGS__) EACH_256(DO, n##1, __VA_ARGS__) EACH_256(DO, n##2, __VA_ARGS__) EACH_256(DO, n##3, __VA_ARGS__)
++
++/* A type is a letter for the result and one for each parameter of the block, the block itself included: 'i' and 'l' for 32
++ * and 64 bits, 'f' and 'd' for float and double, 'v' for no result, 's' for a struct that goes to the address in the
++ * first parameter. */
++typedef uint32_t i;
++typedef uint64_t l;
++typedef float f;
++typedef double d;
++/* Each kind of result, with the parameters after the receiver. */
++#define NONE(POOL, SIZE) \
++    POOL(SIZE, vii, void, (void *me, SEL cmd), (void *, void *), (block, me)) \
++    POOL(SIZE, iii, i, (void *me, SEL cmd), (void *, void *), (block, me)) \
++    POOL(SIZE, dii, d, (void *me, SEL cmd), (void *, void *), (block, me)) \
++    POOL(SIZE, siii, void, (void *to, void *me, SEL cmd), (void *, void *, void *), (to, block, me))
++#define ONE(POOL, SIZE, A) \
++    POOL(SIZE, vii##A, void, (void *me, SEL cmd, A a), (void *, void *, A), (block, me, a)) \
++    POOL(SIZE, iii##A, i, (void *me, SEL cmd, A a), (void *, void *, A), (block, me, a)) \
++    POOL(SIZE, dii##A, d, (void *me, SEL cmd, A a), (void *, void *, A), (block, me, a)) \
++    POOL(SIZE, siii##A, void, (void *to, void *me, SEL cmd, A a), (void *, void *, void *, A), (to, block, me, a))
++#define TWO(POOL, SIZE, A, B) \
++    POOL(SIZE, vii##A##B, void, (void *me, SEL cmd, A a, B b), (void *, void *, A, B), (block, me, a, b)) \
++    POOL(SIZE, iii##A##B, i, (void *me, SEL cmd, A a, B b), (void *, void *, A, B), (block, me, a, b)) \
++    POOL(SIZE, dii##A##B, d, (void *me, SEL cmd, A a, B b), (void *, void *, A, B), (block, me, a, b)) \
++    POOL(SIZE, siii##A##B, void, (void *to, void *me, SEL cmd, A a, B b), (void *, void *, void *, A, B), (to, block, me, a, b))
++#define THREE(POOL, SIZE, A, B, C) \
++    POOL(SIZE, vii##A##B##C, void, (void *me, SEL cmd, A a, B b, C c), (void *, void *, A, B, C), (block, me, a, b, c)) \
++    POOL(SIZE, iii##A##B##C, i, (void *me, SEL cmd, A a, B b, C c), (void *, void *, A, B, C), (block, me, a, b, c)) \
++    POOL(SIZE, dii##A##B##C, d, (void *me, SEL cmd, A a, B b, C c), (void *, void *, A, B, C), (block, me, a, b, c)) \
++    POOL(SIZE, siii##A##B##C, void, (void *to, void *me, SEL cmd, A a, B b, C c), (void *, void *, void *, A, B, C), (to, block, me, a, b, c))
++#define POOLS(POOL) \
++    /* A block without even the receiver, which a phone lets it ignore: for a method without parameters. */ \
++    POOL(1024, ii, i, (void *me, SEL cmd), (void *), (block)) \
++    POOL(64, vi, void, (void *me, SEL cmd), (void *), (block)) \
++    NONE(POOL, 256) \
++    ONE(POOL, 64, i) ONE(POOL, 16, d) \
++    TWO(POOL, 64, i, i) TWO(POOL, 16, i, d) TWO(POOL, 16, d, i) TWO(POOL, 16, d, d) \
++    THREE(POOL, 16, i, i, i) THREE(POOL, 16, i, i, d) THREE(POOL, 16, i, d, i) THREE(POOL, 16, i, d, d) \
++    THREE(POOL, 16, d, i, i) THREE(POOL, 16, d, i, d) THREE(POOL, 16, d, d, i) THREE(POOL, 16, d, d, d) \
++    POOL(16, iiiiiii, i, (void *me, SEL cmd, i a, i b, i c, i e), (void *, void *, i, i, i, i), (block, me, a, b, c, e)) \
++    POOL(16, viiiiii, void, (void *me, SEL cmd, i a, i b, i c, i e), (void *, void *, i, i, i, i), (block, me, a, b, c, e)) \
++    POOL(16, viiiiiii, void, (void *me, SEL cmd, i a, i b, i c, i e, i g), (void *, void *, i, i, i, i, i), (block, me, a, b, c, e, g)) \
++    POOL(16, lii, l, (void *me, SEL cmd), (void *, void *), (block, me)) \
++    POOL(16, viil, void, (void *me, SEL cmd, l a), (void *, void *, l), (block, me, a)) \
++    POOL(16, fii, f, (void *me, SEL cmd), (void *, void *), (block, me)) \
++    POOL(16, viif, void, (void *me, SEL cmd, f a), (void *, void *, f), (block, me, a))
++
++#define DEFINE(SIZE, TYPE, ...) \
++    static struct Block_layout *TYPE##_blocks[SIZE]; \
++    EACH_##SIZE(FUNCTION, 0x, TYPE, __VA_ARGS__) \
++    static void *const TYPE##_functions[SIZE] = { EACH_##SIZE(ADDRESS, 0x, TYPE) };
++POOLS(DEFINE)
++
++static const struct { const char *type; unsigned size; struct Block_layout **blocks; void *const *functions; } pools[] = {
++#define ROW(SIZE, TYPE, ...) { #TYPE, SIZE, TYPE##_blocks, TYPE##_functions },
++    POOLS(ROW)
++};
++
++/* clang passes a struct with one member as that member, and any other by its address. */
++static char letter(const char *type) {
++    type = enc_skip_qualifiers(type);
++    while (*type == '{' || *type == '(') {
++        const char *member = type + strcspn(type, "=})");
++        if (*member != '=') return 's';
++        const char *end = enc_skip_type(++member);
++        if (*end != '}' && *end != ')') return 's';
++        type = enc_skip_qualifiers(member);
++    }
++    switch (*type) {
++    case 'v': case 'f': case 'd': return *type;
++    case 'q': case 'Q': return 'l';
++    case '[': return 's';
++    default: return 'i';
++    }
++}
++
++/* False for a type with more parameters than any pool has. */
++static bool block_type(const char *encoding, char type[static 16]) {
++    unsigned n = 0;
++    type[n++] = letter(encoding);
++    if (*type == 's') type[n++] = 'i';
++    for (const char *p = enc_skip_offset(enc_skip_type(encoding)); *p; p = enc_skip_offset(p)) {
++        if (n == 15) return false;
++        char parameter = letter(p);
++        type[n++] = parameter == 's' ? 'i' : parameter;
++        p = enc_skip_type(p);
++        if (*p == '<') {   /* the type of a block that is a parameter: @?<v@?@> */
++            unsigned depth = 0;
++            do { depth += (*p == '<') - (*p == '>'); } while (*++p && depth);
++        }
++    }
++    type[n] = 0;
++    return true;
++}
++
++IMP imp_implementationWithBlock(id block) {
++    char type[16] = "";
++    const char *encoding = _Block_signature(block);
++    if (!encoding || !block_type(encoding, type))
++        _objc_fatal("libobjc-wasm: imp_implementationWithBlock() got a block of the type %s", encoding ? encoding : "(unknown)");
++    struct Block_layout *copy = _Block_copy(block);
++    {
++        RLOCK_SCOPE(&block_lock);
++        for (unsigned pool = 0; pool < sizeof pools / sizeof *pools; pool++) {
++            if (strcmp(pools[pool].type, type)) continue;
++            for (unsigned n = 0; n < pools[pool].size; n++) {
++                if (pools[pool].blocks[n]) continue;
++                __atomic_store_n(&pools[pool].blocks[n], copy, __ATOMIC_RELEASE);
++                return (IMP)pools[pool].functions[n];
++            }
++        }
++    }
++    _objc_fatal("libobjc-wasm: no function is left for imp_implementationWithBlock() with a block of the type %s. Add to its pool in "
++                "block_imp.c", type);
++}
++
++static struct Block_layout **block_of(IMP imp) {
++    for (unsigned pool = 0; pool < sizeof pools / sizeof *pools; pool++)
++        for (unsigned n = 0; n < pools[pool].size; n++)
++            if (pools[pool].functions[n] == (void *)imp) return &pools[pool].blocks[n];
++    return NULL;
++}
++
++id imp_getBlock(IMP imp) {
++    RLOCK_SCOPE(&block_lock);
++    struct Block_layout **block = block_of(imp);
++    return block ? (id)*block : nil;
++}
++
++BOOL imp_removeBlock(IMP imp) {
++    struct Block_layout *old = NULL;
++    {
++        RLOCK_SCOPE(&block_lock);
++        struct Block_layout **block = block_of(imp);
++        if (block) {
++            old = *block;
++            *block = NULL;
++        }
++    }
++    if (!old) return NO;
++    _Block_release(old);
++    return YES;
++}
