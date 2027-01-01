@@ -106,7 +106,7 @@ index 24b6ce7..53fab78 100644
  #include "CGDebugInfo.h"
  #include "CGObjCRuntime.h"
  #include "CodeGenFunction.h"
-@@ -4126,4 +4127,121 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
+@@ -4126,4 +4127,124 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
    }
  }
  
@@ -207,7 +207,10 @@ index 24b6ce7..53fab78 100644
 +                           C.getTypeSizeInChars(Result).getQuantity(),
 +                           C.getTypeAlignInChars(Result).getAsAlign());
 +    }
-+    Return(llvm::Constant::getNullValue(Ty->getReturnType()));
++    // Don't ask LLVM for a null of type void: it has none, and a compiler
++    // without assertions then runs on in whatever code comes next.
++    llvm::Type *Kind = Ty->getReturnType();
++    Return(Kind->isVoidTy() ? nullptr : llvm::Constant::getNullValue(Kind));
 +    Builder.SetInsertPoint(Send);
 +  }
 +
