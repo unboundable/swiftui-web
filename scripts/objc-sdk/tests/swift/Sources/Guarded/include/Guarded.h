@@ -31,6 +31,8 @@ static inline int GuardedMessage(void) {
     return 0;
 }
 
-// Calls -mix:and:with: by its type, as NSInvocation does, and gives -1 when nothing in the program can. Don't declare the method in
-// an Objective-C file: then clang writes that code, and the test passes without patches/swift/0003.
-double MixByType(id object);
+// These call a method of a Swift class by its type, as NSInvocation does, and give -1 when nothing in the program can. Don't define a
+// method of the same type, or send a message of it, in an Objective-C file of this package, whatever its name: clang then writes that
+// code, and the test passes without patches/swift/0003.
+double MixByType(id object);    // -mix:and:with:, which takes a double, a long long and a float and returns a double
+int SetLevelByType(id object);  // -setLevel:, the setter of a float property, with 0.5

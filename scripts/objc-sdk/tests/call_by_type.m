@@ -7,6 +7,7 @@
 #include <string.h>
 #import <objc/NSObject.h>
 #import <objc/message.h>
+#import <objc/objc-internal.h>
 #import <objc/runtime.h>
 
 static int checks = 0;
@@ -35,13 +36,11 @@ typedef struct { double value; } Wrapped;
 - (void)fail:(id)object { @throw object; }
 @end
 
-typedef struct { const char *type; void (*call)(void *, const uint64_t *, uint64_t *); void *forward; } Signature;
-extern Signature __start_objc_signatures[], __stop_objc_signatures[];
-
-static Signature *signature(const char *type) {
-    Signature *found = NULL;
-    for (Signature *each = __start_objc_signatures; each < __stop_objc_signatures; each++) {
+static const objc_signature *signature(const char *type) {
+    const objc_signature *found = NULL;
+    for (const objc_signature *each = __start_objc_signatures; each < __stop_objc_signatures; each++) {
         if (strcmp(each->type, type)) continue;
+        // libobjc has methods of these types too, and the linker keeps one record of each (patches/llvm-project/0008).
         check(!found, type);
         found = each;
     }
@@ -50,7 +49,6 @@ static Signature *signature(const char *type) {
     exit(1);
 }
 
-// A value of 32 bits fills the low half of its slot, and the other half is anything.
 static id as_id(uint64_t slot) { return (id)(uintptr_t)slot; }
 static uint64_t slot_f(float value) { uint64_t slot = 0; memcpy(&slot, &value, sizeof value); return slot; }
 static uint64_t slot_d(double value) { uint64_t slot = 0; memcpy(&slot, &value, sizeof value); return slot; }
@@ -62,7 +60,7 @@ static uint64_t call(Shape *shape, SEL selector, const char *type, uint64_t *arg
     int first = *type == 's';
     arguments[first] = (uintptr_t)shape;
     arguments[first + 1] = (uintptr_t)(void *)selector;
-    signature(type)->call((void *)objc_msgLookup(shape, selector), arguments, &result);
+    signature(type)->call(objc_msgLookup(shape, selector), arguments, &result);
     return result;
 }
 
@@ -97,13 +95,13 @@ static void calls(void) {
 - (double)sum:(double)a of:(long long)b and:(float)c with:(short)d;
 - (Point)corner:(Point)from;
 - (unsigned char)letter;
+- (double)pair:(long long)a :(long long)b;
 - (id)echo:(id)a :(id)b :(id)c :(id)d;
 - (void)refuse:(id)object;
 @end
 
 static const char *expected;
 static struct { uint64_t slots[10]; int is_struct, count; } seen;
-void objc_forwardFrame(uint64_t *arguments, uint64_t *result, int is_struct);
 void objc_forwardFrame(uint64_t *arguments, uint64_t *result, int is_struct) {
     seen.is_struct = is_struct;
     seen.count++;
@@ -112,10 +110,11 @@ void objc_forwardFrame(uint64_t *arguments, uint64_t *result, int is_struct) {
     if (selector == @selector(sum:of:and:with:)) *result = slot_d(as_d(arguments[2]) + (int64_t)arguments[3] + as_f(arguments[4]) + (short)arguments[5]);
     if (selector == @selector(corner:)) *(Point *)(uintptr_t)arguments[0] = (Point){ ((Point *)(uintptr_t)arguments[3])->y, 9 };
     if (selector == @selector(letter)) *result = 'x';
+    if (selector == @selector(pair::)) *result = slot_d((double)((int64_t)arguments[2] + (int64_t)arguments[3]));
     if (selector == @selector(echo::::)) *result = arguments[5];
     if (selector == @selector(refuse:)) @throw as_id(arguments[2]);
 }
-static IMP forward(id receiver, SEL selector, const char **types) { (void)receiver, (void)selector, (void)types; return (IMP)signature(expected)->forward; }
+static IMP forward(id receiver, SEL selector, const char **types) { (void)receiver, (void)selector, (void)types; return signature(expected)->forward; }
 
 static void forwards(void) {
     objc_setForwardHandler((void *)forward, NULL);
@@ -133,6 +132,10 @@ static void forwards(void) {
     check([object letter] == 'x' && !seen.is_struct, "a small result");
     expected = "iiiiiii";
     check([object echo:nil :nil :nil :other] == other, "four objects");
+    // Don't send this one as a message: the cast alone must give the compiler the type.
+    expected = "diill";
+    check(((double (*)(id, SEL, long long, long long))objc_msgSend)(object, @selector(pair::), 3, 1LL << 40) == (double)((1LL << 40) + 3),
+          "a message through a cast of objc_msgSend");
     expected = "viii";
     id caught = nil;
     @try { [object refuse:other]; } @catch (id thrown) { caught = thrown; }

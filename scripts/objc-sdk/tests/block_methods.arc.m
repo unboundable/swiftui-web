@@ -13,6 +13,7 @@ static void check(int ok, const char *what) {
 }
 
 typedef struct { double x, y; } Point;
+typedef struct { struct { double value[1]; } inner; } Wrapped;
 static int lives = 0;
 @interface Counted : NSObject
 @end
@@ -26,12 +27,14 @@ static int lives = 0;
 - (double)scaled:(double)value;
 - (Point)moved:(Point)from;
 - (void)tell:(void (^)(int))callback twice:(BOOL)twice;
+- (double)unwrap:(Wrapped)value;
 @end
 @implementation Base
 - (int)number { return 1; }
 - (double)scaled:(double)value { return value; }
 - (Point)moved:(Point)from { return from; }
 - (void)tell:(void (^)(int))callback twice:(BOOL)twice { (void)callback, (void)twice; }
+- (double)unwrap:(Wrapped)value { return value.inner.value[0]; }
 @end
 @interface Derived : Base
 @end
@@ -68,6 +71,11 @@ static void methods(void) {
     check([base scaled:1.5] == 3, "a double");
     Point moved = [base moved:(Point){ 1, 2 }];
     check(moved.x == 2 && moved.y == 2, "a struct");
+    method_setImplementation(class_getInstanceMethod(Base.class, @selector(unwrap:)), imp_implementationWithBlock(^(Base *me, Wrapped value) {
+        (void)me;
+        return value.inner.value[0] * 2;
+    }));
+    check([base unwrap:(Wrapped){ { { 2.5 } } }] == 5, "a struct whose only member is an array of one number is that number");
     __block int told = 0;
     [base tell:^(int value) { told = value; } twice:YES];
     check(told == 2, "a block and a BOOL");

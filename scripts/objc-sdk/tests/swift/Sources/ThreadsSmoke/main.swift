@@ -24,6 +24,7 @@ class Base<T>: NSObject {}
 
 final class Derived: Base<Int> {
     @objc dynamic func one() -> Int { 1 }
+    @objc dynamic var level: Float = 0
     @objc(mix:and:with:) dynamic func mix(_ a: Double, _ b: Int64, _ c: Float) -> Double { a + Double(b) + Double(c) }
 }
 
@@ -119,13 +120,15 @@ let caughtMessage = GuardedMessage()
 print("phase: a @catch that wasm-ld compiles at link time")
 let linkTimeCaught = LinkTimeCatch()
 print("phase: a call to a Swift method by its type")
-let mixed = MixByType(Derived())
+let target = Derived()
+let mixed = MixByType(target)
+let levelSet = SetLevelByType(target)
 
 let sendsMatch = (0..<threadCount).allSatisfy { sums[$0] == sends }
 let namesMatch = names[0].hasPrefix("_Tt") && names[0] == names[1]
 print("Updated realized on both threads; Base<Int> named \(names[0]) and \(names[1]); " +
       "Derived.one() summed to \((0..<threadCount).map { sums[$0] }) of \(sends) each; counted \(counter.pointee); " +
       "the header's @catch returned \(caught) and \(caughtMessage); the link-time @catch returned \(linkTimeCaught); " +
-      "the call by type returned \(mixed)")
+      "the call by type returned \(mixed), and the setter \(levelSet) with the level \(target.level)")
 exit(sendsMatch && namesMatch && counter.pointee == threadCount * increments && caught == 1 && caughtMessage == 1 && linkTimeCaught == 1 &&
-     mixed == 20.75 ? 0 : 1)
+     mixed == 20.75 && levelSet == 1 && target.level == 0.5 ? 0 : 1)
