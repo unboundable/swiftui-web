@@ -1,3 +1,18 @@
+diff --git a/lld/wasm/InputFiles.cpp b/lld/wasm/InputFiles.cpp
+index 387b5eb10..6752fb8dc 100644
+--- a/lld/wasm/InputFiles.cpp
++++ b/lld/wasm/InputFiles.cpp
+@@ -571,6 +571,10 @@ void ObjFile::parse(bool ignoreComdats) {
+     else
+       seg = make<InputSegment>(s, this);
+     seg->discarded = isExcludedByComdat(seg);
++    // libobjc-wasm: without --gc-sections a segment starts out live, and nothing
++    // looks at `discarded` later.
++    if (seg->discarded)
++      seg->live = false;
+     // Older object files did not include WASM_SEG_FLAG_TLS and instead
+     // relied on the naming convention.  To maintain compat with such objects
+     // we still imply the TLS flag based on the name of the segment.
 diff --git a/lld/wasm/MarkLive.cpp b/lld/wasm/MarkLive.cpp
 index 2b2cf19f1..810c71921 100644
 --- a/lld/wasm/MarkLive.cpp
