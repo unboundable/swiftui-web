@@ -30,6 +30,14 @@ void _objc_foundation_start(void) {
     Class known = objc_getClass("LoadedByCategory");
     note(known && [known new] ? 'F' : '?');
 }
+@interface Temporary : NSObject
+@end
+@implementation Temporary
+- (void)dealloc {
+    note('d');
+    [super dealloc];
+}
+@end
 @interface Loaded : NSObject
 @end
 @interface LoadedBelow : Loaded
@@ -38,7 +46,10 @@ void _objc_foundation_start(void) {
 + (void)load { note('b'); }
 @end
 @implementation Loaded
-+ (void)load { note('a'); }
++ (void)load {
+    note('a');
+    [[[Temporary alloc] init] autorelease];
+}
 @end
 @interface Loaded (First)
 @end
@@ -54,14 +65,6 @@ void _objc_foundation_start(void) {
 @end
 @implementation LoadedByCategory
 @end
-@interface Temporary : NSObject
-@end
-@implementation Temporary
-- (void)dealloc {
-    note('d');
-    [super dealloc];
-}
-@end
 @interface LoadedByCategory (Only)
 @end
 @implementation LoadedByCategory (Only)
@@ -73,8 +76,8 @@ void _objc_foundation_start(void) {
 __attribute__((constructor)) static void construct(void) { note('c'); }
 
 static void test_loads(void) {
-    if (strcmp(order, "Fab123dc")) printf("  got %s\n", order);
-    check(!strcmp(order, "Fab123dc"),
+    if (strcmp(order, "Fab123ddc")) printf("  got %s\n", order);
+    check(!strcmp(order, "Fab123ddc"),
           "the start of a Foundation, then each +load once: of a superclass, its subclass, the categories, and then what they autoreleased goes, before the constructors");
 }
 

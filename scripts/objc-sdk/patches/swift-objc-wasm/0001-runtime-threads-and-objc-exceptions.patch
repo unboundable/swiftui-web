@@ -173,8 +173,8 @@ index b67a1f5..f4f2750 100644
 - * autoreleased with no pool in place stay on the stack until a pool is pushed and
 - * popped above them; the program's lifetime then reclaims them. */
 +/* Each thread has its own stack of autoreleased objects with pool boundary markers, as on Darwin. Objects
-+ * autoreleased with no pool in place stay on the stack until a pool is pushed and popped above them, or until
-+ * their thread exits; the main thread's leftovers last as long as the program. */
++ * autoreleased with no pool in place stay on the stack until their thread exits, also when a pool is pushed and
++ * popped above them; the main thread's leftovers last as long as the program. */
  
  #define POOL_BOUNDARY ((void *)1)
 -static ptr_vec pool;
