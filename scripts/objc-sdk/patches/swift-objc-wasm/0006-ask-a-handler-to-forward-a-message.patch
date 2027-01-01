@@ -1,5 +1,5 @@
 diff --git a/runtime/include/objc/message.h b/runtime/include/objc/message.h
-index faaf39e..c28c56d 100644
+index faaf39e..44f64a9 100644
 --- a/runtime/include/objc/message.h
 +++ b/runtime/include/objc/message.h
 @@ -9,8 +9,11 @@
@@ -28,6 +28,18 @@ index faaf39e..c28c56d 100644
  OBJC_EXPORT IMP _Nonnull objc_msgLookup(id _Nullable receiver, SEL _Nonnull sel);
  OBJC_EXPORT IMP _Nonnull objc_msgLookupSuper(struct objc_super * _Nonnull super, SEL _Nonnull sel);
  OBJC_EXPORT IMP _Nonnull objc_msgLookupSuper2(struct objc_super * _Nonnull super, SEL _Nonnull sel);
+@@ -46,6 +50,11 @@ OBJC_EXPORT void objc_msgSend_fpret(void);
+ OBJC_EXPORT void objc_msgSend_fp2ret(void);
+ #pragma clang diagnostic pop
+ 
++/* The IMP of a method that does not exist. An app gives it to a method to have its messages sent to the handler of
++ * `objc_setForwardHandler`. Don't call it: a function of no type cannot take a message, so it ends the program. */
++OBJC_EXPORT void _objc_msgForward(void);
++#define _objc_msgForward_stret _objc_msgForward
++
+ /* Typed sends with up to two object arguments, used by -performSelector: and by
+  * runtimes that need to call a method whose signature is known only at run time.
+  * The method's type encoding selects the call signature. */
 diff --git a/runtime/include/objc/runtime.h b/runtime/include/objc/runtime.h
 index 3264f85..94b9e01 100644
 --- a/runtime/include/objc/runtime.h
@@ -69,10 +81,10 @@ index 13394ed..95947e0 100644
      if (!cls || !sel) return NULL;
      IMP imp = class_lookup_imp(cls, sel, true);
 diff --git a/runtime/src/dispatch.c b/runtime/src/dispatch.c
-index def07f1..86da577 100644
+index 24e2308..b19405b 100644
 --- a/runtime/src/dispatch.c
 +++ b/runtime/src/dispatch.c
-@@ -167,24 +167,29 @@ IMP class_lookup_imp(Class cls, SEL sel, bool resolve) {
+@@ -167,27 +167,33 @@ IMP class_lookup_imp(Class cls, SEL sel, bool resolve) {
      if (imp) return imp;
      imp = find_imp_in_hierarchy(cls, sel);
      if (!imp && resolve && try_resolve(cls, sel)) imp = find_imp_in_hierarchy(cls, sel);
@@ -98,7 +110,8 @@ index def07f1..86da577 100644
 +    if (forward && (imp = forward(receiver, sel, types))) return imp;
  
 -    IMP fwd = class_lookup_imp(cls, SELS.forwardingTargetForSelector_, false);
-+    IMP fwd = forward ? NULL : class_lookup_imp(cls, SELS.forwardingTargetForSelector_, false);
++    /* Don't look these two up in cls: for a message to super it is the superclass, and the object's own methods would not run. */
++    IMP fwd = forward ? NULL : class_lookup_imp(receiver->isa, SELS.forwardingTargetForSelector_, false);
      if (fwd) {
          id target = ((id (*)(id, SEL, SEL))fwd)(receiver, SELS.forwardingTargetForSelector_, sel);
          if (target && target != receiver)
@@ -106,8 +119,12 @@ index def07f1..86da577 100644
 +            _objc_fatal("libobjc-wasm: %c[%s %s] forwardingTargetForSelector: returned %p, but no forward handler is set (objc_setForwardHandler)",
                          cls_is_meta(cls) ? '+' : '-', cls_name(cls), sel_getName(sel), (void *)target);
      }
-     IMP dnr = class_lookup_imp(cls, SELS.doesNotRecognizeSelector_, false);
-@@ -203,7 +208,8 @@ IMP objc_msgLookup(id receiver, SEL sel) {
+-    IMP dnr = class_lookup_imp(cls, SELS.doesNotRecognizeSelector_, false);
++    IMP dnr = class_lookup_imp(receiver->isa, SELS.doesNotRecognizeSelector_, false);
+     if (dnr) ((void (*)(id, SEL, SEL))dnr)(receiver, SELS.doesNotRecognizeSelector_, sel);
+     _objc_fatal("libobjc-wasm: %c[%s %s]: unrecognized selector sent to %s %p",
+                 cls_is_meta(cls) ? '+' : '-', cls_name(cls), sel_getName(sel),
+@@ -203,7 +209,8 @@ IMP objc_msgLookup(id receiver, SEL sel) {
          IMP imp = cache_lookup(cls, sel);
          if (imp) return imp;
      }
@@ -117,7 +134,7 @@ index def07f1..86da577 100644
  }
  
  IMP objc_msgLookupSuper2(struct objc_super *super, SEL sel) {
-@@ -212,11 +218,13 @@ IMP objc_msgLookupSuper2(struct objc_super *super, SEL sel) {
+@@ -212,11 +219,13 @@ IMP objc_msgLookupSuper2(struct objc_super *super, SEL sel) {
      Class target = cur->superclass;
      if (!target)
          _objc_fatal("libobjc-wasm: super send of %s from root class %s", sel_getName(sel), cls_name(cur));
@@ -134,19 +151,31 @@ index def07f1..86da577 100644
  
  bool obj_has_custom_rr(id obj) {
 diff --git a/runtime/src/foundation-lite/NSObject.m b/runtime/src/foundation-lite/NSObject.m
-index 9a3e4d7..d8e54c7 100644
+index 9a3e4d7..ae145b8 100644
 --- a/runtime/src/foundation-lite/NSObject.m
 +++ b/runtime/src/foundation-lite/NSObject.m
-@@ -16,6 +16,8 @@
+@@ -16,6 +16,11 @@
  
  @class NSString;
  IMP object_getMethodImplementation(id obj, SEL sel);
-+extern void _objc_msgForward(void);
 +extern objc_forward_handler forward_handler;
++
++@interface NSInvocation : NSObject
++- (SEL)selector;
++@end
  
  @implementation NSObject
  
-@@ -174,5 +176,9 @@ IMP object_getMethodImplementation(id obj, SEL sel);
+@@ -111,7 +116,7 @@ IMP object_getMethodImplementation(id obj, SEL sel);
+ - (id)forwardingTargetForSelector:(SEL)sel { return nil; }
+ 
+ /* NSInvocation-based forwarding does not exist without Foundation. */
+-- (void)forwardInvocation:(NSInvocation *)invocation { [self doesNotRecognizeSelector:_cmd]; }
++- (void)forwardInvocation:(NSInvocation *)invocation { [self doesNotRecognizeSelector:invocation ? [invocation selector] : NULL]; }
+ - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel { return nil; }
+ + (NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)sel { return nil; }
+ 
+@@ -174,5 +179,9 @@ IMP object_getMethodImplementation(id obj, SEL sel);
  
  /* Swift's -performSelector: patch and our NSObject use this helper. */
  IMP object_getMethodImplementation(id obj, SEL sel) {
@@ -158,26 +187,33 @@ index 9a3e4d7..d8e54c7 100644
 +    return forwarded ? forwarded : imp;
  }
 diff --git a/runtime/src/internal.h b/runtime/src/internal.h
-index cb7ce17..a980a06 100644
+index cb7ce17..5edf766 100644
 --- a/runtime/src/internal.h
 +++ b/runtime/src/internal.h
-@@ -188,7 +188,10 @@ void cache_insert(Class cls, SEL sel, IMP imp);
+@@ -188,7 +188,9 @@ void cache_insert(Class cls, SEL sel, IMP imp);
  void class_flush_caches(Class cls);             /* cls and its subclasses */
  void flush_all_caches(void);
  IMP class_lookup_imp(Class cls, SEL sel, bool resolve);   /* NULL if absent */
 -IMP objc_lookup_or_forward(id receiver, Class cls, SEL sel, bool initialize);
 +/* `types`: where the forward handler puts the types of the IMP; untouched when the class has the method. */
 +IMP objc_lookup_or_forward(id receiver, Class cls, SEL sel, bool initialize, const char **types);
-+extern void _objc_msgForward(void);   /* the IMP of a method that does not exist */
 +extern objc_forward_handler forward_handler;   /* objc_setForwardHandler; read and written atomically */
  bool obj_has_custom_rr(id obj);
  void obj_tell_custom_rr(id obj, SEL sel);
  
 diff --git a/runtime/src/misc.c b/runtime/src/misc.c
-index 6cb2cfd..f87d969 100644
+index 6cb2cfd..94128d7 100644
 --- a/runtime/src/misc.c
 +++ b/runtime/src/misc.c
-@@ -172,4 +172,8 @@ void objc_enumerationMutation(id obj) {
+@@ -42,7 +42,6 @@ TRAP_STUB(objc_msgSendSuper2_stret)
+ TRAP_STUB(objc_msgSend_fpret)
+ TRAP_STUB(objc_msgSend_fp2ret)
+ TRAP_STUB(_objc_msgForward)
+-TRAP_STUB(_objc_msgForward_stret)
+ 
+ static objc_uncaught_exception_handler uncaught_handler;
+ 
+@@ -172,4 +171,8 @@ void objc_enumerationMutation(id obj) {
  }
  
  void objc_setEnumerationMutationHandler(void (*handler)(id)) { mutation_handler = handler; }

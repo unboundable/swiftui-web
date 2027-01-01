@@ -1,8 +1,8 @@
 diff --git a/runtime/include/objc/message.h b/runtime/include/objc/message.h
-index c28c56d..58a27e2 100644
+index 44f64a9..84818ff 100644
 --- a/runtime/include/objc/message.h
 +++ b/runtime/include/objc/message.h
-@@ -52,7 +52,8 @@ OBJC_EXPORT void objc_msgSend_fp2ret(void);
+@@ -57,7 +57,8 @@ OBJC_EXPORT void _objc_msgForward(void);
  
  /* Typed sends with up to two object arguments, used by -performSelector: and by
   * runtimes that need to call a method whose signature is known only at run time.

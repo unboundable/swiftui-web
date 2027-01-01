@@ -82,17 +82,18 @@ index 83d2d8d..13394ed 100644
  }
  
 diff --git a/runtime/src/dispatch.c b/runtime/src/dispatch.c
-index 71e9a9e..de5f8b4 100644
+index 71e9a9e..24e2308 100644
 --- a/runtime/src/dispatch.c
 +++ b/runtime/src/dispatch.c
-@@ -225,6 +225,15 @@ bool obj_has_custom_rr(id obj) {
+@@ -225,6 +225,16 @@ bool obj_has_custom_rr(id obj) {
      return (__atomic_load_n(&cls_rw(c)->flags, __ATOMIC_RELAXED) & RW_HAS_CUSTOM_RR) != 0;
  }
  
 +/* An object with a count of its own also frees itself, and clears what the runtime keeps beside it only when it was told of it.
-+ * Don't call this with weak_lock or assoc_lock held: the method is code of the class, and may wait for another thread.
-+ * Don't send it to a class: the metaclass of a root class finds the instance methods of that class, and Swift's would write a
-+ * reference count into the class. */
++ * Don't call this with weak_lock or assoc_lock held: the method is code of the class, and may wait for another thread. Only a store
++ * inside a message that the runtime sends under one of them, as -allowsWeakReference, cannot give it up, so there it must not wait.
++ * Don't send it to a class: the metaclass of a root class finds the instance methods of that class, and one that notes the message
++ * in an instance variable, as an object of CoreFoundation does, would write into the class. */
 +void obj_tell_custom_rr(id obj, SEL sel) {
 +    if (cls_is_meta(obj->isa) || !obj_has_custom_rr(obj)) return;
 +    if (class_lookup_imp(obj->isa, sel, false)) objc_sendv0(obj, sel);

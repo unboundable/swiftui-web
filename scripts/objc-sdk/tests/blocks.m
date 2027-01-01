@@ -38,7 +38,12 @@ static Held *(^copiedInLoad)(void);
 }
 @end
 
+// Each phase prints its name first, so a trap names the phase that stopped.
+static void phase(const char *name) { printf("phase: %s\n", name); }
+
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    phase("blocks that retain their objects");
     check(alive == 1, "a block copied in +load retains its object");
     Block_release(copiedInLoad);
     check(alive == 0, "and releases it");
@@ -50,6 +55,7 @@ int main(void) {
     Block_release(block);
     check(alive == 0, "the block releases its object");
 
+    phase("a __block variable");
     __block Held *loose = [Held new];
     Held *(^user)(void) = Block_copy(^{ return loose; });
     check([loose retainCount] == 1, "a __block object is not retained");
@@ -57,6 +63,7 @@ int main(void) {
     check(alive == 0, "so its owner alone keeps it");
     Block_release(user);
 
+    phase("a block that gets messages");
     int base = 2;
     id object = Block_copy(^{ return base; });
     check([object retain] == object, "a block takes -retain");

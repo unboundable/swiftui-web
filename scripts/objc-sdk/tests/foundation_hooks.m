@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #import <objc/NSObject.h>
+#import <objc/message.h>
 #import <objc/objc-exception.h>
 #import <objc/objc-internal.h>
 #import <objc/runtime.h>
@@ -194,6 +196,66 @@ static void test_own_count(void) {
     objc_destroyWeak(&weakKept);
 }
 
+static id elsewhere = nil, weakElsewhere = nil;
+static char elsewhereKey;
+static void *use_the_tables(void *done) {
+    [objc_loadWeakRetained(&weakElsewhere) release];
+    objc_getAssociatedObject(elsewhere, &elsewhereKey);
+    __atomic_store_n((int *)done, 1, __ATOMIC_SEQ_CST);
+    return NULL;
+}
+// A method that the runtime sends under one of its locks would wait here for good.
+static void await_another_thread(const char *what) {
+    static int done;
+    done = 0;
+    pthread_t thread;
+    pthread_create(&thread, NULL, use_the_tables, &done);
+    for (int ms = 0; !__atomic_load_n(&done, __ATOMIC_SEQ_CST); ms++) {
+        if (ms == 5000) { printf("FAILED: %s holds a lock of the runtime\n", what); _Exit(1); }
+        usleep(1000);
+    }
+    pthread_join(thread, NULL);
+}
+static int patientInitialized = 0;
+@interface Patient : NSObject
+@end
+@implementation Patient
++ (void)initialize {
+    patientInitialized++;
+    await_another_thread("+initialize");
+}
+- (id)retain { return self; }
+- (oneway void)release {}
+- (void)_setWeaklyReferenced {
+    tellsWeak++;
+    await_another_thread("-_setWeaklyReferenced");
+}
+- (void)_noteAssociatedObjects {
+    tellsAssociated++;
+    await_another_thread("-_noteAssociatedObjects");
+}
+@end
+
+static void test_notes_without_a_lock(void) {
+    static char key;
+    elsewhere = [[Problem alloc] init];
+    objc_initWeak(&weakElsewhere, elsewhere);
+    objc_setAssociatedObject(elsewhere, &elsewhereKey, elsewhere, OBJC_ASSOCIATION_ASSIGN);
+    tellsWeak = tellsAssociated = 0;
+    // Don't send the class a message first: the associated object must be what makes it run +initialize.
+    id patient = class_createInstance(objc_getClass("Patient"), 0), weak = nil;
+    check(!patientInitialized, "no message yet");
+    objc_setAssociatedObject(patient, &key, elsewhere, OBJC_ASSOCIATION_ASSIGN);
+    check(patientInitialized == 1 && tellsAssociated == 1, "a class hears of an associated object after its +initialize");
+    objc_initWeak(&weak, patient);
+    check(tellsWeak == 1 && weak == patient, "and of a weak reference");
+    objc_destroyWeak(&weak);
+    objc_destroyWeak(&weakElsewhere);
+    objc_removeAssociatedObjects(patient);
+    free(patient);
+    [elsewhere release];
+}
+
 // A root class with a count of its own, as Swift's is. Its metaclass inherits from it, so the class finds its instance methods too.
 __attribute__((objc_root_class)) @interface Rooted {
     Class isa;
@@ -297,6 +359,12 @@ static void test_method_types(void) {
 @end
 @interface SubReceiver : Receiver
 - (double)halfOfSuper:(double)number;
+- (void)askSuper;
+@end
+@interface Invocation : NSObject
+@end
+@implementation Invocation
+- (SEL)selector { return @selector(half:); }
 @end
 
 static int asked = 0;
@@ -311,7 +379,7 @@ static IMP forward(id receiver, SEL sel, const char **types) {
     return sel == @selector(half:) || sel == @selector(halfThroughStub:) ? (IMP)forwarded_half : NULL;
 }
 
-static SEL unrecognized = NULL;
+static SEL unrecognized = NULL, unrecognizedBelow = NULL;
 @implementation Receiver
 - (double)knownHalf:(double)number { return number / 2; }
 - (void)doesNotRecognizeSelector:(SEL)sel { unrecognized = sel; @throw self; }
@@ -319,6 +387,8 @@ static SEL unrecognized = NULL;
 @end
 @implementation SubReceiver
 - (double)halfOfSuper:(double)number { return [super half:number]; }
+- (void)askSuper { [super nobodyHasThis]; }
+- (void)doesNotRecognizeSelector:(SEL)sel { unrecognizedBelow = sel; @throw self; }
 @end
 
 static void test_forward_handler(void) {
@@ -332,8 +402,9 @@ static void test_forward_handler(void) {
     check([receiver knownHalf:3] == 1.5 && asked == 4, "the handler is not asked for a method that exists");
     IMP kept = [receiver methodForSelector:@selector(half:)];
     check(((double (*)(id, SEL, double))kept)(receiver, @selector(half:), 3) == 1.5, "-methodForSelector: gives a function that forwards");
-    IMP stub = class_getMethodImplementation([Receiver class], @selector(half:));
-    class_addMethod([Receiver class], @selector(halfThroughStub:), stub, "d@:d");
+    check(class_getMethodImplementation([Receiver class], @selector(half:)) == (IMP)_objc_msgForward && (IMP)_objc_msgForward_stret == (IMP)_objc_msgForward,
+          "the implementation of a missing method has a name");
+    class_addMethod([Receiver class], @selector(halfThroughStub:), (IMP)_objc_msgForward, "d@:d");
     check([receiver halfThroughStub:3] == 1.5 && [receiver halfThroughStub:5] == 2.5, "a method whose implementation is the one of a missing method is forwarded");
     id thrown = nil;
     @try {
@@ -342,6 +413,21 @@ static void test_forward_handler(void) {
         thrown = exception;
     }
     check(thrown == receiver && unrecognized == @selector(nobodyHasThis), "with no answer the object does not recognize the selector");
+    thrown = nil;
+    @try {
+        [below askSuper];
+    } @catch (id exception) {
+        thrown = exception;
+    }
+    check(thrown == below && unrecognizedBelow == @selector(nobodyHasThis), "for a message to super it is the object too, and not its superclass");
+    Invocation *invocation = [[Invocation alloc] init];
+    unrecognized = NULL;
+    @try {
+        [receiver forwardInvocation:(NSInvocation *)invocation];
+    } @catch (id exception) {
+    }
+    check(unrecognized == @selector(half:), "-forwardInvocation: of NSObject names the message of the invocation");
+    [invocation release];
     check(![receiver respondsToSelector:@selector(half:)], "a forwarded message is no method of the class");
     objc_setForwardHandler(NULL, NULL);
     [below release];
@@ -361,6 +447,8 @@ int main(void) {
     phase("objects with a count of their own");
     test_own_count();
     test_class_objects();
+    phase("the notes wait for another thread");
+    test_notes_without_a_lock();
     phase("the types of a protocol's methods");
     test_method_types();
     phase("the forward handler");
