@@ -1,8 +1,21 @@
 diff --git a/lib/IRGen/GenObjC.cpp b/lib/IRGen/GenObjC.cpp
-index 0b4ef25..6478b9b 100644
+index 0b4ef25..56ce297 100644
 --- a/lib/IRGen/GenObjC.cpp
 +++ b/lib/IRGen/GenObjC.cpp
-@@ -1241,6 +1241,14 @@ static llvm::Constant *findSwiftAsObjCThunk(IRGenModule &IGM, SILDeclRef ref,
+@@ -862,6 +862,12 @@ Callee irgen::getObjCMethodCallee(IRGenFunction &IGF,
+   const bool useMsgLookup = IGF.IGM.Triple.isOSBinFormatWasm();
+ 
+   Signature sig = IGF.IGM.getSignature(info.OrigFnType);
++  // libobjc-wasm: an object that forwards this message takes its arguments
++  // through the code for its type. Don't rely on the method for that code: no
++  // class may have one.
++  if (useMsgLookup)
++    clang::CodeGen::emitObjCSignature(IGF.IGM.getClangCGM(),
++                                      *sig.getForeignInfo().ClangInfo);
+   bool indirectResult =
+     sig.getForeignInfo().ClangInfo->getReturnInfo().isIndirect();
+   if (kind != ObjCMessageKind::Normal && !useMsgLookup) {
+@@ -1241,6 +1247,14 @@ static llvm::Constant *findSwiftAsObjCThunk(IRGenModule &IGM, SILDeclRef ref,
                                              SILFunction *&SILFn) {
    SILFn = IGM.getSILModule().lookUpFunction(ref);
    assert(SILFn && "no IR function for swift-as-objc thunk");

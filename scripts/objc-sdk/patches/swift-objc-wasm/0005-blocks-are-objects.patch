@@ -1,3 +1,16 @@
+diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
+index c3bc7ac..5e0b4de 100644
+--- a/THIRD_PARTY_NOTICES.md
++++ b/THIRD_PARTY_NOTICES.md
+@@ -9,7 +9,7 @@ components in the second table in binary form; this file is placed at the bundle
+ 
+ | Files | Origin | License |
+ |---|---|---|
+-| `runtime/src/blocks/{Block.h,Block_private.h,data.c,runtime.c}`, `runtime/include/Block.h`, `runtime/include/Block/Block.h` | Unmodified copies of `src/BlocksRuntime/` from [swift-corelibs-libdispatch](https://github.com/swiftlang/swift-corelibs-libdispatch) at commit `ffcd1b88af2f923501b16d9718c53275408e0dbf` (`swift-6.3-DEVELOPMENT-SNAPSHOT-2026-06-07-a`). Copyright (c) 2014 - 2015 Apple Inc. and the Swift project authors. | Apache License 2.0 with Runtime Library Exception (text below) |
++| `runtime/src/blocks/{Block.h,Block_private.h,data.c,runtime.c}`, `runtime/include/Block.h`, `runtime/include/Block/Block.h` | Copies of `src/BlocksRuntime/`, unmodified except `data.c` and `runtime.c`, whose headers state the modifications, from [swift-corelibs-libdispatch](https://github.com/swiftlang/swift-corelibs-libdispatch) at commit `ffcd1b88af2f923501b16d9718c53275408e0dbf` (`swift-6.3-DEVELOPMENT-SNAPSHOT-2026-06-07-a`). Copyright (c) 2014 - 2015 Apple Inc. and the Swift project authors. | Apache License 2.0 with Runtime Library Exception (text below) |
+ | `runtime/overlay/ObjectiveC.swift`, `runtime/overlay/CMakeLists.txt` | Modified from `stdlib/public/Darwin/ObjectiveC/` of [swift](https://github.com/swiftlang/swift) at tag `swift-5.2-RELEASE`. Copyright (c) 2014 - 2017 Apple Inc. and the Swift project authors; modifications as stated in the file headers. | Apache License 2.0 with Runtime Library Exception |
+ | `patches/swift/*.patch`, `toolchain/apply-patches.py`, `toolchain/apply-stdlib-patches.py` (the swift hunks) | Modifications to [swift](https://github.com/swiftlang/swift) at tag `swift-6.3.3-RELEASE`; the patch context and the replaced lines are Apple's and the Swift project authors'. | Apache License 2.0 with Runtime Library Exception |
+ | `patches/llvm-project/*.patch`, `toolchain/apply-patches.py` (the clang hunks) | Modifications to [llvm-project](https://github.com/swiftlang/llvm-project) at tag `swift-6.3.3-RELEASE`; the patch context is the LLVM Project's. | Apache License 2.0 with LLVM Exceptions (text below) |
 diff --git a/runtime/build.sh b/runtime/build.sh
 index e92e2f1..67c6e7d 100755
 --- a/runtime/build.sh
@@ -12,10 +25,18 @@ index e92e2f1..67c6e7d 100755
  done
  # Foundation-lite C parts always; Objective-C parts need the patched clang.
 diff --git a/runtime/src/blocks/data.c b/runtime/src/blocks/data.c
-index fe4745b..6a13f7e 100644
+index fe4745b..9a131c9 100644
 --- a/runtime/src/blocks/data.c
 +++ b/runtime/src/blocks/data.c
-@@ -16,6 +16,7 @@ We keep these in a separate file so that we can include the runtime code in test
+@@ -6,6 +6,7 @@
+ // See https://swift.org/LICENSE.txt for license information
+ // See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+ //
++// Modified for swift-objc-wasm: with Objective-C, foundation-lite/Blocks.m has the classes of the blocks.
+ 
+ /********************
+ NSBlock support
+@@ -16,6 +17,7 @@ We keep these in a separate file so that we can include the runtime code in test
  **********************/
  #include "Block.h"
  
@@ -23,7 +44,7 @@ index fe4745b..6a13f7e 100644
  #if defined(_WIN32)
  void * _NSConcreteStackBlock[32] = { 0 };
  void * _NSConcreteGlobalBlock[32] = { 0 };
-@@ -25,6 +26,7 @@ BLOCK_ABI void * _NSConcreteGlobalBlock[32] = { 0 };
+@@ -25,6 +27,7 @@ BLOCK_ABI void * _NSConcreteGlobalBlock[32] = { 0 };
  #endif
  
  BLOCK_ABI void * _NSConcreteMallocBlock[32] = { 0 };
@@ -32,10 +53,18 @@ index fe4745b..6a13f7e 100644
  BLOCK_ABI void * _NSConcreteFinalizingBlock[32] = { 0 };
  BLOCK_ABI void * _NSConcreteWeakBlockVariable[32] = { 0 };
 diff --git a/runtime/src/blocks/runtime.c b/runtime/src/blocks/runtime.c
-index 4b7d4bf..f5adcb8 100644
+index 4b7d4bf..a2b16a7 100644
 --- a/runtime/src/blocks/runtime.c
 +++ b/runtime/src/blocks/runtime.c
-@@ -28,6 +28,15 @@
+@@ -6,6 +6,7 @@
+ // See https://swift.org/LICENSE.txt for license information
+ // See https://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+ //
++// Modified for swift-objc-wasm: with Objective-C, a block keeps and releases its objects through the runtime.
+ 
+ #include "Block_private.h"
+ #include <stdio.h>
+@@ -28,6 +29,15 @@
  #define os_assert(_x) assert(_x)
  #endif
  
@@ -51,7 +80,7 @@ index 4b7d4bf..f5adcb8 100644
  #if !defined(__has_builtin)
  #define __has_builtin(builtin) 0
  #endif
-@@ -208,11 +217,17 @@ static void *(*_Block_allocator)(size_t, const bool isOne, const bool isObject)
+@@ -208,11 +218,17 @@ static void *(*_Block_allocator)(size_t, const bool isOne, const bool isObject)
  static void (*_Block_deallocator)(const void *) = (void (*)(const void *))free;
  static void (*_Block_assign)(void *value, void **destptr) = _Block_assign_default;
  static void (*_Block_setHasRefcount)(const void *ptr, const bool hasRefcount) = _Block_setHasRefcount_default;

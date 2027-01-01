@@ -69,7 +69,7 @@ index 13394ed..95947e0 100644
      if (!cls || !sel) return NULL;
      IMP imp = class_lookup_imp(cls, sel, true);
 diff --git a/runtime/src/dispatch.c b/runtime/src/dispatch.c
-index 71e9a9e..83af25a 100644
+index def07f1..86da577 100644
 --- a/runtime/src/dispatch.c
 +++ b/runtime/src/dispatch.c
 @@ -167,24 +167,29 @@ IMP class_lookup_imp(Class cls, SEL sel, bool resolve) {
@@ -158,10 +158,10 @@ index 9a3e4d7..d8e54c7 100644
 +    return forwarded ? forwarded : imp;
  }
 diff --git a/runtime/src/internal.h b/runtime/src/internal.h
-index 288a56e..79ca505 100644
+index cb7ce17..a980a06 100644
 --- a/runtime/src/internal.h
 +++ b/runtime/src/internal.h
-@@ -187,7 +187,10 @@ void cache_insert(Class cls, SEL sel, IMP imp);
+@@ -188,7 +188,10 @@ void cache_insert(Class cls, SEL sel, IMP imp);
  void class_flush_caches(Class cls);             /* cls and its subclasses */
  void flush_all_caches(void);
  IMP class_lookup_imp(Class cls, SEL sel, bool resolve);   /* NULL if absent */
@@ -171,8 +171,8 @@ index 288a56e..79ca505 100644
 +extern void _objc_msgForward(void);   /* the IMP of a method that does not exist */
 +extern objc_forward_handler forward_handler;   /* objc_setForwardHandler; read and written atomically */
  bool obj_has_custom_rr(id obj);
+ void obj_tell_custom_rr(id obj, SEL sel);
  
- id objc_send0(id self, SEL sel);
 diff --git a/runtime/src/misc.c b/runtime/src/misc.c
 index 6cb2cfd..f87d969 100644
 --- a/runtime/src/misc.c

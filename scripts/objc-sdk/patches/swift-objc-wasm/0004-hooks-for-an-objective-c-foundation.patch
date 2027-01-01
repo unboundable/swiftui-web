@@ -15,20 +15,22 @@ index 10f9429..31a825e 100644
  OBJC_EXPORT objc_uncaught_exception_handler _Nonnull
  objc_setUncaughtExceptionHandler(objc_uncaught_exception_handler _Nullable fn);
 diff --git a/runtime/include/objc/objc-internal.h b/runtime/include/objc/objc-internal.h
-index fdbff7f..b2a04d7 100644
+index fdbff7f..9a9bb7b 100644
 --- a/runtime/include/objc/objc-internal.h
 +++ b/runtime/include/objc/objc-internal.h
-@@ -77,6 +77,9 @@ OBJC_EXPORT id _Nullable objc_loadWeakRetained(id _Nullable * _Nonnull location)
+@@ -77,6 +77,11 @@ OBJC_EXPORT id _Nullable objc_loadWeakRetained(id _Nullable * _Nonnull location)
  OBJC_EXPORT void objc_destroyWeak(id _Nullable * _Nonnull location);
  OBJC_EXPORT void objc_copyWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnull from);
  OBJC_EXPORT void objc_moveWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnull from);
 +/* For an object that is freed without -[NSObject dealloc]: sets every weak reference to it to nil and forgets its count, so that the
-+ * next object at its address starts anew. */
++ * next object at its address starts anew. Don't leave out objc_removeAssociatedObjects() before it: the next object would get those
++ * of this one. A class with its own -retain and -release gets -_setWeaklyReferenced and -_noteAssociatedObjects, if it has them, once
++ * there is something to clear. */
 +OBJC_EXPORT void objc_clear_deallocating(id _Nonnull obj);
  
  OBJC_EXPORT int objc_sync_enter(id _Nullable obj);
  OBJC_EXPORT int objc_sync_exit(id _Nullable obj);
-@@ -91,6 +94,10 @@ OBJC_EXPORT void objc_setProperty_nonatomic_copy(id _Nullable self, SEL _Nonnull
+@@ -91,6 +96,10 @@ OBJC_EXPORT void objc_setProperty_nonatomic_copy(id _Nullable self, SEL _Nonnull
  OBJC_EXPORT void objc_copyStruct(void * _Nonnull dest, const void * _Nonnull src, ptrdiff_t size, BOOL atomic, BOOL hasStrong);
  OBJC_EXPORT void objc_copyCppObjectAtomic(void * _Nonnull dest, const void * _Nonnull src, void (* _Nonnull copyHelper)(void * _Nonnull dest, const void * _Nonnull source));
  
@@ -39,6 +41,32 @@ index fdbff7f..b2a04d7 100644
  /* Diagnostics. */
  OBJC_EXPORT void _objc_fatal(const char * _Nonnull fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
  OBJC_EXPORT void _objc_inform(const char * _Nonnull fmt, ...) __attribute__((format(printf, 1, 2)));
+diff --git a/runtime/src/assoc.c b/runtime/src/assoc.c
+index 986e924..8c055c4 100644
+--- a/runtime/src/assoc.c
++++ b/runtime/src/assoc.c
+@@ -35,10 +35,12 @@ void objc_setAssociatedObject(id object, const void *key, id value, objc_Associa
+         nv->value = newv; nv->policy = policy;
+     }
+     assoc_value *old = NULL;
++    bool first;
+     {
+         RLOCK_SCOPE(&assoc_lock);
+         objc_map *m = map_get(&assoc_table, object);
+-        if (!m && nv) {
++        first = !m && nv;
++        if (first) {
+             m = calloc(1, sizeof *m);
+             map_init(m, false);
+             map_set(&assoc_table, object, m);
+@@ -51,6 +53,7 @@ void objc_setAssociatedObject(id object, const void *key, id value, objc_Associa
+         }
+     }
+     if (old) release_value(old);
++    if (first) obj_tell_custom_rr(object, SELS._noteAssociatedObjects);
+ }
+ 
+ id objc_getAssociatedObject(id object, const void *key) {
 diff --git a/runtime/src/class.c b/runtime/src/class.c
 index 83d2d8d..13394ed 100644
 --- a/runtime/src/class.c
@@ -53,11 +81,44 @@ index 83d2d8d..13394ed 100644
      return obj;
  }
  
+diff --git a/runtime/src/dispatch.c b/runtime/src/dispatch.c
+index 71e9a9e..def07f1 100644
+--- a/runtime/src/dispatch.c
++++ b/runtime/src/dispatch.c
+@@ -225,6 +225,12 @@ bool obj_has_custom_rr(id obj) {
+     return (__atomic_load_n(&cls_rw(c)->flags, __ATOMIC_RELAXED) & RW_HAS_CUSTOM_RR) != 0;
+ }
+ 
++/* An object with a count of its own also frees itself, and clears what the runtime keeps beside it only when it was told of it.
++ * Don't call this with weak_lock or assoc_lock held: the method is code of the class, and may wait for another thread. */
++void obj_tell_custom_rr(id obj, SEL sel) {
++    if (obj_has_custom_rr(obj) && class_lookup_imp(obj->isa, sel, false)) objc_sendv0(obj, sel);
++}
++
+ /* ---- typed helper sends ---- */
+ 
+ id objc_send0(id self, SEL sel) {
 diff --git a/runtime/src/internal.h b/runtime/src/internal.h
-index fa8f90a..288a56e 100644
+index fa8f90a..cb7ce17 100644
 --- a/runtime/src/internal.h
 +++ b/runtime/src/internal.h
-@@ -213,7 +213,6 @@ void protocol_list_canonicalize(protocol_list_t *list);
+@@ -148,6 +148,7 @@ struct objc_selectors {
+         doesNotRecognizeSelector_, cxx_construct, cxx_destruct, alloc, allocWithZone_,
+         init, new_, self, class_, isKindOfClass_, respondsToSelector_,
+         retainWeakReference, allowsWeakReference, _tryRetain, _isDeallocating,
++        _setWeaklyReferenced, _noteAssociatedObjects,
+         copyWithZone_, mutableCopyWithZone_, copy, mutableCopy, description, hash, isEqual_;
+ };
+ extern struct objc_selectors SELS;
+@@ -189,6 +190,7 @@ void flush_all_caches(void);
+ IMP class_lookup_imp(Class cls, SEL sel, bool resolve);   /* NULL if absent */
+ IMP objc_lookup_or_forward(id receiver, Class cls, SEL sel, bool initialize);
+ bool obj_has_custom_rr(id obj);
++void obj_tell_custom_rr(id obj, SEL sel);
+ 
+ id objc_send0(id self, SEL sel);
+ id objc_send1(id self, SEL sel, void *a);
+@@ -213,7 +215,6 @@ void protocol_list_canonicalize(protocol_list_t *list);
  void refcount_forget(id obj);
  bool obj_is_deallocating(id obj);
  void weak_init(void);
@@ -159,8 +220,20 @@ index 06ba929..49c21db 100644
  
  id _objc_rootAllocWithZone(Class cls, void *zone) {
      (void)zone;
+diff --git a/runtime/src/selector.c b/runtime/src/selector.c
+index e2d87ac..3809a8a 100644
+--- a/runtime/src/selector.c
++++ b/runtime/src/selector.c
+@@ -31,6 +31,7 @@ void selectors_init(void) {
+     S(respondsToSelector_, "respondsToSelector:");
+     S(retainWeakReference, "retainWeakReference"); S(allowsWeakReference, "allowsWeakReference");
+     S(_tryRetain, "_tryRetain"); S(_isDeallocating, "_isDeallocating");
++    S(_setWeaklyReferenced, "_setWeaklyReferenced"); S(_noteAssociatedObjects, "_noteAssociatedObjects");
+     S(copyWithZone_, "copyWithZone:"); S(mutableCopyWithZone_, "mutableCopyWithZone:");
+     S(copy, "copy"); S(mutableCopy, "mutableCopy"); S(description, "description");
+     S(hash, "hash"); S(isEqual_, "isEqual:");
 diff --git a/runtime/src/weak.c b/runtime/src/weak.c
-index 9492705..9b6cbcd 100644
+index 9492705..7459d12 100644
 --- a/runtime/src/weak.c
 +++ b/runtime/src/weak.c
 @@ -26,7 +26,7 @@ static void weak_unregister(id obj, id *loc) {
@@ -186,3 +259,27 @@ index 9492705..9b6cbcd 100644
  static bool obj_allows_weak(id obj) {
      if (obj_is_deallocating(obj)) return false;
      if (obj_has_custom_rr(obj) && class_lookup_imp(obj->isa, SELS.allowsWeakReference, false))
+@@ -48,13 +55,16 @@ id objc_storeWeak(id *location, id obj) {
+         Class waiting = class_awaiting_initialize(obj);
+         if (waiting) class_initialize_if_needed(waiting);
+     }
+-    RLOCK_SCOPE(&weak_lock);
+-    id old = *location;
+-    if (old == obj) return obj;
+-    if (old) weak_unregister(old, location);
+-    if (obj && !obj_allows_weak(obj)) obj = nil;
+-    if (obj) weak_register(obj, location);
+-    *location = obj;
++    {
++        RLOCK_SCOPE(&weak_lock);
++        id old = *location;
++        if (old == obj) return obj;
++        if (old) weak_unregister(old, location);
++        if (obj && !obj_allows_weak(obj)) obj = nil;
++        if (obj) weak_register(obj, location);
++        *location = obj;
++    }
++    if (obj) obj_tell_custom_rr(obj, SELS._setWeaklyReferenced);
+     return obj;
+ }
+ 

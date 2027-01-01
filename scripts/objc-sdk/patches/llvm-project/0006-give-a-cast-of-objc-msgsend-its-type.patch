@@ -1,12 +1,28 @@
 diff --git a/clang/lib/CodeGen/CGExprConstant.cpp b/clang/lib/CodeGen/CGExprConstant.cpp
-index 0cc468c..1892cbd 100644
+index 0cc468c..f6cf5b7 100644
 --- a/clang/lib/CodeGen/CGExprConstant.cpp
 +++ b/clang/lib/CodeGen/CGExprConstant.cpp
-@@ -2236,6 +2236,8 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
+@@ -1873,6 +1873,7 @@ llvm::Constant *ConstantEmitter::tryEmitPrivateForVarInit(const VarDecl &D) {
+   QualType destType = D.getType();
+   const Expr *E = D.getInit();
+   assert(E && "No initializer to emit");
++  ExprLoc = E->getExprLoc();
+ 
+   if (!destType->isReferenceType()) {
+     QualType nonMemoryDestType = getNonMemoryType(CGM, destType);
+@@ -2018,6 +2019,7 @@ llvm::Constant *ConstantEmitter::emitForMemory(CodeGenModule &CGM,
+ llvm::Constant *ConstantEmitter::tryEmitPrivate(const Expr *E,
+                                                 QualType destType) {
+   assert(!destType->isVoidType() && "can't emit a void constant");
++  ExprLoc = E->getExprLoc();
+ 
+   if (!destType->isReferenceType())
+     if (llvm::Constant *C = ConstExprEmitter(*this).Visit(E, destType))
+@@ -2236,6 +2238,8 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
      };
  
      if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
-+      if (llvm::Function *Typed = CGM.getTypedObjCMessenger(FD, DestType, SourceLocation()))
++      if (llvm::Function *Typed = CGM.getTypedObjCMessenger(FD, DestType, Emitter.ExprLoc))
 +        return ConstantLValue(Typed);
        llvm::Constant *C = CGM.getRawFunctionPointer(FD);
        if (FD->getType()->isCFIUncheckedCalleeFunctionType())
@@ -33,7 +49,7 @@ index 44931d0..bfacb58 100644
      llvm::Type *SrcTy = Src->getType();
      llvm::Type *DstTy = ConvertType(DestTy);
 diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
-index 24b6ce7..02d33dd 100644
+index 24b6ce7..d4f1743 100644
 --- a/clang/lib/CodeGen/CGObjC.cpp
 +++ b/clang/lib/CodeGen/CGObjC.cpp
 @@ -10,6 +10,7 @@
@@ -44,7 +60,7 @@ index 24b6ce7..02d33dd 100644
  #include "CGDebugInfo.h"
  #include "CGObjCRuntime.h"
  #include "CodeGenFunction.h"
-@@ -4126,4 +4127,110 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
+@@ -4126,4 +4127,113 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
    }
  }
  
@@ -79,15 +95,19 @@ index 24b6ce7..02d33dd 100644
 +    InC = Pointer->getPointeeType()->getAsRecordDecl();
 +  if (!Second->isObjCSelType() && !(InC && InC->getName() == "objc_selector"))
 +    return nullptr;
++  const llvm::StringRef Lookup =
++      IsSuper ? "objc_msgLookupSuper" : "objc_msgLookup";
 +  if (Proto->isVariadic()) {
-+    Error(Loc, "on WebAssembly objc_msgSend has no function for a method with "
-+               "variable arguments; write a message expression, or call the "
-+               "result of objc_msgLookup");
++    Error(Loc, ("on WebAssembly " + Messenger->getName() +
++                " has no function for a method with variable arguments; write a "
++                "message expression, or call the result of " + Lookup)
++                   .str());
 +    return nullptr;
 +  }
 +  if (!getTypes().isFuncTypeConvertible(Proto)) {
-+    Error(Loc, "on WebAssembly a cast of objc_msgSend needs the definition of "
-+               "each struct in the type of the method");
++    Error(Loc, ("on WebAssembly a cast of " + Messenger->getName() +
++                " needs the definition of each struct in the type of the method")
++                   .str());
 +    return nullptr;
 +  }
 +
@@ -139,10 +159,9 @@ index 24b6ce7..02d33dd 100644
 +  }
 +
 +  llvm::Type *Pointers[] = {Int8PtrTy, Int8PtrTy};
-+  llvm::FunctionCallee Lookup = CreateRuntimeFunction(
-+      llvm::FunctionType::get(Int8PtrTy, Pointers, false),
-+      IsSuper ? "objc_msgLookupSuper" : "objc_msgLookup");
-+  llvm::Value *Imp = Builder.CreateCall(Lookup, {Receiver, Selector});
++  llvm::FunctionCallee Find = CreateRuntimeFunction(
++      llvm::FunctionType::get(Int8PtrTy, Pointers, false), Lookup);
++  llvm::Value *Imp = Builder.CreateCall(Find, {Receiver, Selector});
 +  llvm::CallInst *Call = Builder.CreateCall(Ty, Imp, Args);
 +  llvm::AttributeList Attrs;
 +  unsigned CallingConv;
@@ -172,3 +191,20 @@ index cb013fe..a41882d 100644
    /// Return a function pointer for a reference to the given function.
    /// This correctly handles weak references, but does not apply a
    /// pointer signature.
+diff --git a/clang/lib/CodeGen/ConstantEmitter.h b/clang/lib/CodeGen/ConstantEmitter.h
+index 581b05a..d7d00d2 100644
+--- a/clang/lib/CodeGen/ConstantEmitter.h
++++ b/clang/lib/CodeGen/ConstantEmitter.h
+@@ -44,6 +44,12 @@ private:
+   /// Used for generating appropriate placeholders.
+   LangAS DestAddressSpace = LangAS::Default;
+ 
++public:
++  /// libobjc-wasm: where the expression is, for an error about its value.
++  SourceLocation ExprLoc;
++
++private:
++
+   llvm::SmallVector<std::pair<llvm::Constant *, llvm::GlobalVariable*>, 4>
+     PlaceholderAddresses;
+ 

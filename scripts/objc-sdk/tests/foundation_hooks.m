@@ -135,6 +135,65 @@ static void test_address_is_used_again(void) {
     objc_destroyWeak(&weak);
 }
 
+static int tellsWeak = 0, tellsAssociated = 0;
+// Keeps its own count, as the objects of CoreFoundation do, and clears what the runtime keeps beside it only when it was told.
+@interface Counted : NSObject {
+    int count;
+    BOOL weak, associated;
+}
+@end
+@implementation Counted
+- (id)init {
+    count = 1;
+    return self;
+}
+- (id)retain {
+    count++;
+    return self;
+}
+- (oneway void)release {
+    if (--count) return;
+    if (associated) objc_removeAssociatedObjects(self);
+    if (weak) objc_clear_deallocating(self);
+    free(self);
+}
+- (BOOL)allowsWeakReference { return count > 0; }
+- (BOOL)retainWeakReference {
+    if (!count) return NO;
+    count++;
+    return YES;
+}
+- (void)_setWeaklyReferenced {
+    tellsWeak++;
+    weak = YES;
+}
+- (void)_noteAssociatedObjects {
+    tellsAssociated++;
+    associated = YES;
+}
+@end
+
+static void test_own_count(void) {
+    static char one, two;
+    Counted *counted = [[Counted alloc] init];
+    id weak = nil;
+    objc_initWeak(&weak, counted);
+    check(tellsWeak == 1, "an object with a count of its own hears of a weak reference to it");
+    Problem *kept = [[Problem alloc] init];
+    id weakKept = nil;
+    objc_initWeak(&weakKept, kept);
+    objc_setAssociatedObject(counted, &one, kept, OBJC_ASSOCIATION_RETAIN);
+    objc_setAssociatedObject(counted, &two, kept, OBJC_ASSOCIATION_RETAIN);
+    check(tellsAssociated == 1, "and once of its associated objects");
+    [kept release];
+    check(weakKept == kept, "which it keeps");
+    [counted release];
+    check(weak == nil, "the weak reference is nil after the last release");
+    check(weakKept == nil, "and the associated object is gone");
+    objc_destroyWeak(&weak);
+    objc_destroyWeak(&weakKept);
+}
+
 static id initial = nil;
 @interface Fragile : NSObject
 + (int)number;
@@ -271,6 +330,8 @@ int main(void) {
     phase("objects that are freed without -[NSObject dealloc]");
     test_clear_deallocating();
     test_address_is_used_again();
+    phase("objects with a count of their own");
+    test_own_count();
     phase("the types of a protocol's methods");
     test_method_types();
     phase("the forward handler");

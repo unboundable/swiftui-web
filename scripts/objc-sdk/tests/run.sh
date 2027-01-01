@@ -49,14 +49,15 @@ for src in "$here"/*.c "$here"/*.cpp "$here"/*.m "$here"/*.mm; do
     echo "FAIL $name (exit $rc), its whole output:"; sed 's/^/  /' "$out/$name.out"; status=1
   fi
 done
-# Each file in refused/ holds code that cannot work on WebAssembly. Its first line is the error that the compiler must give.
+# Each file in refused/ holds code that cannot work on WebAssembly. Its first line is the error that the compiler must give, with the
+# file and the line: an app has many such casts, often from a macro of a library.
 for src in "$here"/refused/*; do
   [ -f "$src" ] || continue
   name="refused/$(basename "$src")"
   expected="error: $(sed -n '1s|^// ||p' "$src")"
   if "$usr/bin/clang" "${common[@]}" "${c_options[@]}" -c "$src" -o "$out/refused.o" 2> "$out/refused.err"; then
     echo "FAIL $name: it compiles"; status=1
-  elif grep -qF "$expected" "$out/refused.err"; then
+  elif grep -F "$expected" "$out/refused.err" | grep -qF "$src:"; then
     echo "PASS $name"
   else
     echo "FAIL $name: another error, its whole output:"; sed 's/^/  /' "$out/refused.err"; status=1

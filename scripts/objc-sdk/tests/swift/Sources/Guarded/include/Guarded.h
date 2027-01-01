@@ -18,6 +18,7 @@ void GuardedThrow(void);
 @end
 @interface GuardedObject (Missing)
 - (void)missing;
+- (float)forwardedWith:(double)a and:(long long)b and:(double)c __attribute__((swift_name("forwarded(with:and:and:)")));
 @end
 
 // As above, for an exception that leaves the lookup of a message. Swift's own sends declare the same lookup in the module, and with a
@@ -36,3 +37,7 @@ static inline int GuardedMessage(void) {
 // code, and the test passes without patches/swift/0003.
 double MixByType(id object);    // -mix:and:with:, which takes a double, a long long and a float and returns a double
 int SetLevelByType(id object);  // -setLevel:, the setter of a float property, with 0.5
+
+// From then on -forwardedWith:and:and: gives the sum of its arguments, through the code for its type. Only Swift sends that message,
+// and no class has the method. Don't send a message of its type in an Objective-C file either: the test would pass without the patch.
+void ForwardByType(void);

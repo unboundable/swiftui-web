@@ -1,9 +1,9 @@
 diff --git a/runtime/include/objc/objc-internal.h b/runtime/include/objc/objc-internal.h
-index b2a04d7..ae53461 100644
+index 9a9bb7b..b0ad746 100644
 --- a/runtime/include/objc/objc-internal.h
 +++ b/runtime/include/objc/objc-internal.h
-@@ -81,6 +81,25 @@ OBJC_EXPORT void objc_moveWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnu
-  * next object at its address starts anew. */
+@@ -83,6 +83,26 @@ OBJC_EXPORT void objc_moveWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnu
+  * there is something to clear. */
  OBJC_EXPORT void objc_clear_deallocating(id _Nonnull obj);
  
 +/* Calls by a type that is known only at run time, as NSInvocation and -forwardInvocation: need them. WebAssembly checks the type of each
@@ -14,7 +14,8 @@ index b2a04d7..ae53461 100644
 + *   'v'          no result
 + *   's'          a struct as the result: the first parameter, an 'i', is the address where it goes
 + * A frame has 8 bytes for each parameter, and the value starts at the first. Extend an integer of 8 or 16 bits to 32, by its sign when it
-+ * has one: the method relies on it. */
++ * has one: the method relies on it. `result` may be NULL only when the type starts with 'v' or 's': the call writes to it without a
++ * look, and WebAssembly does not stop at address 0. */
 +typedef struct objc_signature {
 +    const char * _Nonnull type;
 +    void (* _Nonnull call)(IMP _Nonnull imp, const uint64_t * _Nonnull frame, uint64_t * _Nullable result);

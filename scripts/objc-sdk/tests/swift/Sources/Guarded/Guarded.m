@@ -45,3 +45,23 @@ int SetLevelByType(id object) {
     memcpy(slots + 2, &level, sizeof level);
     return call_by_type("viif", object, "setLevel:", slots, NULL) ? 1 : -1;
 }
+
+static IMP forward_by_type(id receiver, SEL selector, const char **types) {
+    (void)receiver;
+    if (strcmp(sel_getName(selector), "forwardedWith:and:and:")) return NULL;
+    for (const objc_signature *each = __start_objc_signatures; each < __stop_objc_signatures; each++) {
+        if (strcmp(each->type, "fiidld")) continue;
+        if (types) *types = "f@:dqd";
+        return each->forward;
+    }
+    return NULL;
+}
+void objc_forwardFrame(uint64_t *frame, uint64_t *result, int struct_result) {
+    (void)struct_result;
+    double a, c;
+    memcpy(&a, frame + 2, sizeof a);
+    memcpy(&c, frame + 4, sizeof c);
+    float sum = (float)(a + (double)(long long)frame[3] + c);
+    memcpy(result, &sum, sizeof sum);
+}
+void ForwardByType(void) { objc_setForwardHandler((void *)forward_by_type, NULL); }
