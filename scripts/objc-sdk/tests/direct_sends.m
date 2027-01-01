@@ -67,7 +67,8 @@ static void test_object(Child *child) {
     ((void (*)(id, SEL, int))objc_msgSend)(child, @selector(add:), 3);
     void (*add)(id, SEL, int) = (void (*)(id, SEL, int))(void *)objc_msgSend;
     add(child, @selector(add:), 4);
-    check(child->sum == 7, "a method without a result runs once per call");
+    (*(void (*)(id, SEL, int))objc_msgSend)(child, @selector(add:), 5);
+    check(child->sum == 12, "a method without a result runs once per call");
 
     KEPT(id, same, id);
     check(same(child, @selector(same:), child) == child, "an object as argument and result");

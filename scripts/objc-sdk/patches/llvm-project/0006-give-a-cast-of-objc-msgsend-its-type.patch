@@ -1,3 +1,49 @@
+diff --git a/clang/lib/CodeGen/CGExpr.cpp b/clang/lib/CodeGen/CGExpr.cpp
+index b5debd9..cfe98f1 100644
+--- a/clang/lib/CodeGen/CGExpr.cpp
++++ b/clang/lib/CodeGen/CGExpr.cpp
+@@ -1327,6 +1327,11 @@ static Address EmitPointerWithAlignment(const Expr *E, LValueBaseInfo *BaseInfo,
+     case CK_BitCast:
+     case CK_NoOp:
+     case CK_AddressSpaceConversion:
++      // libobjc-wasm: don't look through the cast of a function. A cast of
++      // objc_msgSend is a function of its own, which VisitCastExpr gives.
++      if (CGF.getTarget().getTriple().isWasm() &&
++          E->getType()->isFunctionPointerType())
++        break;
+       if (auto PtrTy = CE->getSubExpr()->getType()->getAs<PointerType>()) {
+         if (PtrTy->getPointeeType()->isVoidType())
+           break;
+@@ -1828,6 +1833,14 @@ CodeGenFunction::tryEmitAsConstant(const DeclRefExpr *RefExpr) {
+   if (result.HasSideEffects)
+     return ConstantEmission();
+ 
++  // libobjc-wasm: don't fold a variable that holds a cast of objc_msgSend. An
++  // error about the type of the cast would have no file and no line here.
++  if (result.Val.isLValue())
++    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(
++            result.Val.getLValueBase().dyn_cast<const ValueDecl *>()))
++      if (CGM.isObjCMessenger(FD))
++        return ConstantEmission();
++
+   // In CUDA/HIP device compilation, a lambda may capture a reference variable
+   // referencing a global host variable by copy. In this case the lambda should
+   // make a copy of the value of the global host variable. The DRE of the
+@@ -5677,6 +5690,14 @@ LValue CodeGenFunction::EmitCastLValue(const CastExpr *E) {
+     const auto *CE = cast<ExplicitCastExpr>(E);
+ 
+     CGM.EmitExplicitCastExprType(CE, this);
++    // libobjc-wasm: a reference to objc_msgSend as a function of another type.
++    if (const auto *Ref =
++            dyn_cast<DeclRefExpr>(E->getSubExpr()->IgnoreParens()))
++      if (const auto *FD = dyn_cast<FunctionDecl>(Ref->getDecl()))
++        if (llvm::Function *Typed = CGM.getTypedObjCMessenger(
++                FD, getContext().getPointerType(E->getType()), E->getExprLoc()))
++          return MakeAddrLValue(Address(Typed, Int8Ty, CharUnits::One()),
++                                E->getType(), AlignmentSource::Decl);
+     LValue LV = EmitLValue(E->getSubExpr());
+     Address V = LV.getAddress().withElementType(
+         ConvertTypeForMem(CE->getTypeAsWritten()->getPointeeType()));
 diff --git a/clang/lib/CodeGen/CGExprConstant.cpp b/clang/lib/CodeGen/CGExprConstant.cpp
 index 0cc468c..f6cf5b7 100644
 --- a/clang/lib/CodeGen/CGExprConstant.cpp
@@ -49,7 +95,7 @@ index 44931d0..bfacb58 100644
      llvm::Type *SrcTy = Src->getType();
      llvm::Type *DstTy = ConvertType(DestTy);
 diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
-index 24b6ce7..d4f1743 100644
+index 24b6ce7..c0ae895 100644
 --- a/clang/lib/CodeGen/CGObjC.cpp
 +++ b/clang/lib/CodeGen/CGObjC.cpp
 @@ -10,6 +10,7 @@
@@ -60,24 +106,28 @@ index 24b6ce7..d4f1743 100644
  #include "CGDebugInfo.h"
  #include "CGObjCRuntime.h"
  #include "CodeGenFunction.h"
-@@ -4126,4 +4127,113 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
+@@ -4126,4 +4127,120 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
    }
  }
  
++bool CodeGenModule::isObjCMessenger(const FunctionDecl *FD) const {
++  return getTriple().isOSBinFormatWasm() && FD->getIdentifier() &&
++         FD->isExternC() &&
++         (FD->getName() == "objc_msgSend" ||
++          FD->getName() == "objc_msgSendSuper");
++}
++
 +/// One objc_msgSend cannot pass on arguments that it does not know, because
 +/// WebAssembly checks the type of each call through a pointer. So a cast gives
 +/// a function of exactly that type, which looks the method up and calls it.
-+/// Don't ask for Objective-C here: C and C++ files send messages this way too,
-+/// and there SEL is a pointer to struct objc_selector.
++/// Don't ask for SEL as the second parameter: C and C++ files send messages this
++/// way too, and there it is any pointer.
 +llvm::Function *
 +CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
 +                                     QualType PointerTy, SourceLocation Loc) {
-+  if (!getTriple().isOSBinFormatWasm() || !Messenger->getIdentifier() ||
-+      !Messenger->isExternC() || !PointerTy->isFunctionPointerType())
++  if (!isObjCMessenger(Messenger) || !PointerTy->isFunctionPointerType())
 +    return nullptr;
 +  const bool IsSuper = Messenger->getName() == "objc_msgSendSuper";
-+  if (!IsSuper && Messenger->getName() != "objc_msgSend")
-+    return nullptr;
 +  // Don't keep noreturn: the name of the function does not show it, so a cast
 +  // without it would get the same function, and lose the code after the call.
 +  const auto *Given = PointerTy->getPointeeType()->castAs<FunctionType>();
@@ -87,27 +137,29 @@ index 24b6ce7..d4f1743 100644
 +      0);
 +  const CanQualType FnTy = Returning->getCanonicalTypeUnqualified();
 +  const auto *Proto = dyn_cast<FunctionProtoType>(FnTy);
-+  if (!Proto || Proto->getNumParams() < 2)
++  const std::string Cast =
++      ("on WebAssembly a cast of " + Messenger->getName()).str();
++  if (!Proto) {
++    Error(Loc, Cast + " needs the types of the method's parameters");
 +    return nullptr;
-+  const QualType Second = Proto->getParamType(1);
-+  const RecordDecl *InC = nullptr;
-+  if (const auto *Pointer = Second->getAs<PointerType>())
-+    InC = Pointer->getPointeeType()->getAsRecordDecl();
-+  if (!Second->isObjCSelType() && !(InC && InC->getName() == "objc_selector"))
++  }
++  if (Proto->getNumParams() < 2 || !Proto->getParamType(1)->isPointerType())
 +    return nullptr;
-+  const llvm::StringRef Lookup =
-+      IsSuper ? "objc_msgLookupSuper" : "objc_msgLookup";
 +  if (Proto->isVariadic()) {
-+    Error(Loc, ("on WebAssembly " + Messenger->getName() +
-+                " has no function for a method with variable arguments; write a "
-+                "message expression, or call the result of " + Lookup)
-+                   .str());
++    Error(Loc, Cast + " cannot have ... in its type; write the types of the "
++                      "method's parameters, or a message expression for a "
++                      "method with variable arguments");
 +    return nullptr;
 +  }
 +  if (!getTypes().isFuncTypeConvertible(Proto)) {
-+    Error(Loc, ("on WebAssembly a cast of " + Messenger->getName() +
-+                " needs the definition of each struct in the type of the method")
-+                   .str());
++    QualType Missing = Proto->getReturnType();
++    for (QualType Param : Proto->param_types())
++      if (Param->isIncompleteType())
++        Missing = Param;
++    Error(Loc, Cast + " needs the definition of " +
++                   Missing.getAsString(getContext().getPrintingPolicy()) +
++                   "; that of a template counts from its first use, as in "
++                   "sizeof");
 +    return nullptr;
 +  }
 +
@@ -160,7 +212,8 @@ index 24b6ce7..d4f1743 100644
 +
 +  llvm::Type *Pointers[] = {Int8PtrTy, Int8PtrTy};
 +  llvm::FunctionCallee Find = CreateRuntimeFunction(
-+      llvm::FunctionType::get(Int8PtrTy, Pointers, false), Lookup);
++      llvm::FunctionType::get(Int8PtrTy, Pointers, false),
++      IsSuper ? "objc_msgLookupSuper" : "objc_msgLookup");
 +  llvm::Value *Imp = Builder.CreateCall(Find, {Receiver, Selector});
 +  llvm::CallInst *Call = Builder.CreateCall(Ty, Imp, Args);
 +  llvm::AttributeList Attrs;
@@ -175,13 +228,16 @@ index 24b6ce7..d4f1743 100644
 +
  CGObjCRuntime::~CGObjCRuntime() {}
 diff --git a/clang/lib/CodeGen/CodeGenModule.h b/clang/lib/CodeGen/CodeGenModule.h
-index cb013fe..a41882d 100644
+index cb013fe..0e925c9 100644
 --- a/clang/lib/CodeGen/CodeGenModule.h
 +++ b/clang/lib/CodeGen/CodeGenModule.h
-@@ -1018,6 +1018,12 @@ public:
+@@ -1018,6 +1018,15 @@ public:
    // Return the function body address of the given function.
    llvm::Constant *GetFunctionStart(const ValueDecl *Decl);
  
++  /// libobjc-wasm: whether a cast of the function gives another function.
++  bool isObjCMessenger(const FunctionDecl *FD) const;
++
 +  /// libobjc-wasm: the function that objc_msgSend or objc_msgSendSuper stands
 +  /// for when it is cast to PointerTy, or null for any other function or type.
 +  /// A type that no such function can have is an error at Loc.

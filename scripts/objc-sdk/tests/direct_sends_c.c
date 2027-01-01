@@ -23,6 +23,7 @@ int main(void) {
     struct objc_super parent = { object, (Class)objc_getClass("NSObject") };
     check(((id (*)(struct objc_super *, SEL))objc_msgSendSuper)(&parent, sel_registerName("self")) == object, "a message to super");
     check(send(NULL, sel_registerName("half:and:"), 3, 1) == 0, "a message to nil");
+    check(((void *(*)(void *, void *))objc_msgSend)(object, (void *)sel_registerName("self")) == object, "a message without the types of objc.h");
     ((void (*)(id, SEL))objc_msgSend)(object, sel_registerName("release"));
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
