@@ -13,7 +13,7 @@ from pathlib import Path
 # build on a Mac and this bundle compile the same code. Do not copy the trait sets into either file.
 TRAITS = json.loads((Path(__file__).resolve().parent / "traits.json").read_text())
 PATHS = {"SwiftUIWeb": ".", "Shadows": "Packages/Shadows", "UIKitWeb": "Packages/UIKitWeb"}
-TRIPLE = "wasm32-unknown-wasip1"
+TRIPLE = "wasm32-unknown-wasip1-threads"
 
 
 def products(path):
