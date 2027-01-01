@@ -1,0 +1,15 @@
+diff --git a/clang/lib/CodeGen/CGObjCMac.cpp b/clang/lib/CodeGen/CGObjCMac.cpp
+index fe6ff00..75e5882 100644
+--- a/clang/lib/CodeGen/CGObjCMac.cpp
++++ b/clang/lib/CodeGen/CGObjCMac.cpp
+@@ -2162,7 +2162,9 @@ CodeGen::RValue CGObjCCommonMac::EmitMessageSend(
+   CGCallee Callee;
+   if (UseMsgLookup) {
+     llvm::Value *LookupArgs[] = {Arg0, SelValue};
+-    llvm::Value *Imp = CGF.EmitNounwindRuntimeCall(
++    // Don't mark the lookup nounwind: it throws for a selector that the object
++    // does not recognize, and an exception of +initialize leaves through it.
++    llvm::Value *Imp = CGF.EmitRuntimeCallOrInvoke(
+         IsSuper ? ObjCTypes.getMessageLookupSuperFn2()
+                 : ObjCTypes.getMessageLookupFn(),
+         LookupArgs);

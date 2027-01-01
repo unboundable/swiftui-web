@@ -1,0 +1,87 @@
+diff --git a/runtime/include/objc/message.h b/runtime/include/objc/message.h
+index faaf39e..09b4f8c 100644
+--- a/runtime/include/objc/message.h
++++ b/runtime/include/objc/message.h
+@@ -9,8 +9,10 @@
+  *     IMP imp = objc_msgLookup(receiver, selector);   // or objc_msgLookupSuper2
+  *     ((RET (*)(id, SEL, ...))imp)(receiver, selector, ...);
+  *
+- * after a nil check of the receiver. The classic objc_msgSend symbols exist only so
+- * that stale references link; calling them aborts with a diagnostic.
++ * after a nil check of the receiver. A cast of objc_msgSend or objc_msgSendSuper to the
++ * type of a method gives a function of that type which does the same. The symbols
++ * themselves exist only so that other references link; calling them aborts with a
++ * diagnostic.
+  */
+ #ifndef _OBJC_MESSAGE_H_
+ #define _OBJC_MESSAGE_H_
+@@ -27,8 +29,8 @@ struct objc_super {
+     __unsafe_unretained _Nonnull Class super_class;
+ };
+ 
+-/* Method lookup. The returned IMP is never NULL: unknown selectors go through
+- * forwarding (`forwardingTargetForSelector:`) and then `doesNotRecognizeSelector:`. */
++/* Method lookup. The returned IMP is never NULL: unknown selectors go to the handler of
++ * `objc_setForwardHandler` and then to `doesNotRecognizeSelector:`. */
+ OBJC_EXPORT IMP _Nonnull objc_msgLookup(id _Nullable receiver, SEL _Nonnull sel);
+ OBJC_EXPORT IMP _Nonnull objc_msgLookupSuper(struct objc_super * _Nonnull super, SEL _Nonnull sel);
+ OBJC_EXPORT IMP _Nonnull objc_msgLookupSuper2(struct objc_super * _Nonnull super, SEL _Nonnull sel);
+diff --git a/runtime/include/objc/runtime.h b/runtime/include/objc/runtime.h
+index 3264f85..e283999 100644
+--- a/runtime/include/objc/runtime.h
++++ b/runtime/include/objc/runtime.h
+@@ -184,7 +184,10 @@ OBJC_EXPORT BOOL sel_isEqual(SEL _Nonnull lhs, SEL _Nonnull rhs);
+ 
+ OBJC_EXPORT void objc_enumerationMutation(id _Nonnull obj);
+ OBJC_EXPORT void objc_setEnumerationMutationHandler(void (* _Nullable handler)(id _Nonnull));
+-OBJC_EXPORT void objc_setForwardHandler(void * _Nonnull fwd, void * _Nonnull fwd_stret);
++/* On WebAssembly `fwd` is an objc_forward_handler, not a function to jump to: a call through a pointer checks the type of the
++ * function, so only an IMP made for that one method can be called. `fwd_stret` is not used. */
++typedef IMP _Nullable (*objc_forward_handler)(id _Nonnull receiver, SEL _Nonnull sel);
++OBJC_EXPORT void objc_setForwardHandler(void * _Nullable fwd, void * _Nullable fwd_stret);
+ 
+ /* Associative References */
+ 
+diff --git a/runtime/src/dispatch.c b/runtime/src/dispatch.c
+index 71e9a9e..a3903ea 100644
+--- a/runtime/src/dispatch.c
++++ b/runtime/src/dispatch.c
+@@ -180,7 +180,11 @@ IMP objc_lookup_or_forward(id receiver, Class cls, SEL sel, bool initialize) {
+     IMP imp = class_lookup_imp(cls, sel, true);
+     if (imp) return imp;
+ 
+-    IMP fwd = class_lookup_imp(cls, SELS.forwardingTargetForSelector_, false);
++    /* Don't cache what the handler answers: the same class may forward to another object, or not at all, next time. */
++    objc_forward_handler forward = __atomic_load_n(&forward_handler, __ATOMIC_ACQUIRE);
++    if (forward && (imp = forward(receiver, sel))) return imp;
++
++    IMP fwd = forward ? NULL : class_lookup_imp(cls, SELS.forwardingTargetForSelector_, false);
+     if (fwd) {
+         id target = ((id (*)(id, SEL, SEL))fwd)(receiver, SELS.forwardingTargetForSelector_, sel);
+         if (target && target != receiver)
+diff --git a/runtime/src/internal.h b/runtime/src/internal.h
+index 288a56e..467852b 100644
+--- a/runtime/src/internal.h
++++ b/runtime/src/internal.h
+@@ -188,6 +188,7 @@ void class_flush_caches(Class cls);             /* cls and its subclasses */
+ void flush_all_caches(void);
+ IMP class_lookup_imp(Class cls, SEL sel, bool resolve);   /* NULL if absent */
+ IMP objc_lookup_or_forward(id receiver, Class cls, SEL sel, bool initialize);
++extern objc_forward_handler forward_handler;   /* objc_setForwardHandler; read and written atomically */
+ bool obj_has_custom_rr(id obj);
+ 
+ id objc_send0(id self, SEL sel);
+diff --git a/runtime/src/misc.c b/runtime/src/misc.c
+index 6cb2cfd..f87d969 100644
+--- a/runtime/src/misc.c
++++ b/runtime/src/misc.c
+@@ -172,4 +172,8 @@ void objc_enumerationMutation(id obj) {
+ }
+ 
+ void objc_setEnumerationMutationHandler(void (*handler)(id)) { mutation_handler = handler; }
+-void objc_setForwardHandler(void *fwd, void *fwd_stret) { (void)fwd; (void)fwd_stret; }
++objc_forward_handler forward_handler;
++void objc_setForwardHandler(void *fwd, void *fwd_stret) {
++    (void)fwd_stret;
++    __atomic_store_n(&forward_handler, (objc_forward_handler)fwd, __ATOMIC_RELEASE);
++}

@@ -1,7 +1,8 @@
 // What an Objective-C Foundation calls in the runtime beside the public functions: objc_setExceptionPreprocessor (sees
 // each thrown object once, may replace it, is not asked again by a bare @throw, and returns the function set before),
 // objc_clear_deallocating (sets every weak reference to an object that CoreFoundation frees itself to nil), and
-// _protocol_getMethodTypeEncoding (the type of a protocol's method with the class names that the public types leave out).
+// _protocol_getMethodTypeEncoding (the type of a protocol's method with the class names that the public types leave out), and
+// objc_setForwardHandler (is asked for the function to call when no class has the method).
 #include <stdio.h>
 #include <string.h>
 #import <objc/NSObject.h>
@@ -140,12 +141,67 @@ static void test_method_types(void) {
     check(!_protocol_getMethodTypeEncoding(made, @selector(second), YES, YES), "no type for a protocol made at run time");
 }
 
+@interface Receiver : NSObject
+- (double)knownHalf:(double)number;
+@end
+@interface Receiver (Unknown) // no code has these two
+- (double)half:(double)number;
+- (id)nobodyHasThis;
+@end
+@interface SubReceiver : Receiver
+- (double)halfOfSuper:(double)number;
+@end
+
+static int asked = 0;
+static id askedFor = nil;
+static SEL askedSelector = NULL;
+static double forwarded_half(id receiver, SEL sel, double number) { return receiver == askedFor && sel == askedSelector ? number / 2 : -1; }
+static IMP forward(id receiver, SEL sel) {
+    asked++;
+    askedFor = receiver;
+    askedSelector = sel;
+    return sel == @selector(half:) ? (IMP)forwarded_half : NULL;
+}
+
+static SEL unrecognized = NULL;
+@implementation Receiver
+- (double)knownHalf:(double)number { return number / 2; }
+- (void)doesNotRecognizeSelector:(SEL)sel { unrecognized = sel; @throw self; }
+- (id)forwardingTargetForSelector:(SEL)sel { (void)sel; check(0, "the runtime leaves forwardingTargetForSelector: to the handler"); return nil; }
+@end
+@implementation SubReceiver
+- (double)halfOfSuper:(double)number { return [super half:number]; }
+@end
+
+static void test_forward_handler(void) {
+    Receiver *receiver = [[Receiver alloc] init];
+    SubReceiver *below = [[SubReceiver alloc] init];
+    objc_setForwardHandler((void *)forward, NULL);
+    check([receiver half:3] == 1.5 && asked == 1, "the answer of the handler is called with the message's own types");
+    check([receiver half:5] == 2.5 && asked == 2, "the handler is asked each time");
+    check([below half:7] == 3.5 && askedFor == below, "the handler gets the object that the message was sent to");
+    check([below halfOfSuper:9] == 4.5 && askedFor == below, "a message to super is forwarded too");
+    check([receiver knownHalf:3] == 1.5 && asked == 4, "the handler is not asked for a method that exists");
+    id thrown = nil;
+    @try {
+        [receiver nobodyHasThis];
+    } @catch (id exception) {
+        thrown = exception;
+    }
+    check(thrown == receiver && unrecognized == @selector(nobodyHasThis), "with no answer the object does not recognize the selector");
+    check(![receiver respondsToSelector:@selector(half:)], "a forwarded message is no method of the class");
+    objc_setForwardHandler(NULL, NULL);
+    [below release];
+    [receiver release];
+}
+
 int main(void) {
     void *pool = objc_autoreleasePoolPush();
     check([Conformer conformsToProtocol:@protocol(Derived)], "the class adopts the protocol");
     test_preprocessor();
     test_clear_deallocating();
     test_method_types();
+    test_forward_handler();
     objc_autoreleasePoolPop(pool);
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
