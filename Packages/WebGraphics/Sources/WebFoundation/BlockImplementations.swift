@@ -12,8 +12,9 @@ import WebObjCBlocks
 
 /// The block values the trampolines call, by trampoline. Kept as the values the callers passed,
 /// so each block lives as long as its method: the Swift runtime copies and releases a block value
-/// as a block, where a reference to it as `AnyObject` would retain it as an object. The runtime
-/// SDK's wasm is single-threaded.
+/// as a block, where a reference to it as `AnyObject` would retain it as an object. Don't call
+/// these functions from two threads: nothing locks this table or WebObjCBlocks' slots, so two
+/// methods could get one trampoline, and calling the first would run the second's block.
 nonisolated(unsafe) private var blockValues: [UnsafeRawPointer: Any] = [:]
 
 /// The block object a block value is, or nil for a value of another size; WebObjCBlocks checks
