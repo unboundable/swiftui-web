@@ -1,0 +1,70 @@
+diff --git a/runtime/include/objc/message.h b/runtime/include/objc/message.h
+index 09b4f8c..6bb3a39 100644
+--- a/runtime/include/objc/message.h
++++ b/runtime/include/objc/message.h
+@@ -50,7 +50,8 @@ OBJC_EXPORT void objc_msgSend_fp2ret(void);
+ 
+ /* Typed sends with up to two object arguments, used by -performSelector: and by
+  * runtimes that need to call a method whose signature is known only at run time.
+- * The method's type encoding selects the call signature. */
++ * The method's type encoding selects the call signature: an argument that the method
++ * does not take is dropped, and one that is not given is nil. */
+ OBJC_EXPORT id _Nullable objc_performSelector(id _Nullable self, SEL _Nonnull sel, unsigned int argc, id _Nullable arg1, id _Nullable arg2);
+ 
+ #endif /* _OBJC_MESSAGE_H_ */
+diff --git a/runtime/include/objc/runtime.h b/runtime/include/objc/runtime.h
+index e283999..cbd3975 100644
+--- a/runtime/include/objc/runtime.h
++++ b/runtime/include/objc/runtime.h
+@@ -188,6 +188,9 @@ OBJC_EXPORT void objc_setEnumerationMutationHandler(void (* _Nullable handler)(i
+  * function, so only an IMP made for that one method can be called. `fwd_stret` is not used. */
+ typedef IMP _Nullable (*objc_forward_handler)(id _Nonnull receiver, SEL _Nonnull sel);
+ OBJC_EXPORT void objc_setForwardHandler(void * _Nullable fwd, void * _Nullable fwd_stret);
++/* The types of the function that the handler gives, for -performSelector:, which has to call it with exactly those. */
++typedef const char * _Nullable (*objc_forward_types)(id _Nonnull receiver, SEL _Nonnull sel);
++OBJC_EXPORT void objc_setForwardTypes(objc_forward_types _Nullable types);
+ 
+ /* Associative References */
+ 
+diff --git a/runtime/src/perform.c b/runtime/src/perform.c
+index 4e98ff0..067369c 100644
+--- a/runtime/src/perform.c
++++ b/runtime/src/perform.c
+@@ -22,17 +22,35 @@ static enum ret_kind ret_kind_for(char c) {
+     }
+ }
+ 
++static objc_forward_types forward_types;
++void objc_setForwardTypes(objc_forward_types types) { __atomic_store_n(&forward_types, types, __ATOMIC_RELEASE); }
++
++/* The number of arguments after self and _cmd. */
++static unsigned taken(id self, SEL sel, const char *types) {
++    unsigned n = 0;
++    for (const char *p = enc_skip_offset(enc_skip_type(types)); *p; p = enc_skip_offset(enc_skip_type(p)), n++)
++        if (n > 3 || (n > 1 && ret_kind_for(*enc_skip_qualifiers(p)) != RK_I32))
++            _objc_fatal("libobjc-wasm: -[%s %s] takes arguments (%s) that performSelector: cannot pass",
++                        cls_name(self->isa), sel_getName(sel), types);
++    return n < 2 ? 0 : n - 2;
++}
++
+ id objc_performSelector(id self, SEL sel, unsigned int argc, id a1, id a2) {
+     if (!self) return nil;
+     IMP imp = objc_msgLookup(self, sel);
+     Method m = class_getInstanceMethod(self->isa, sel);
+-    const char *types = m ? method_getTypeEncoding(m) : NULL;
++    objc_forward_types forwarded = m ? NULL : __atomic_load_n(&forward_types, __ATOMIC_ACQUIRE);
++    const char *types = m ? method_getTypeEncoding(m) : forwarded ? forwarded(self, sel) : NULL;
+     enum ret_kind rk = RK_I32;
+     if (types && *types) rk = ret_kind_for(*enc_skip_qualifiers(types));
+     if (rk == RK_UNSUPPORTED)
+         _objc_fatal("libobjc-wasm: -[%s %s] returns a type (%s) that performSelector: cannot call",
+                     cls_name(self->isa), sel_getName(sel), types);
+-    if (argc > 2) argc = 2;
++    /* Don't call with the number of arguments that the caller gave: an app names a method without a parameter as the action of
++     * a timer or a notification, which Apple's runtime allows, and here the call would trap. */
++    if (argc < 1) a1 = nil;
++    if (argc < 2) a2 = nil;
++    argc = types && *types ? taken(self, sel, types) : argc > 2 ? 2 : argc;
+ 
+ #define CALL_RET(RT, EXPR)                                                                 \
+     do {                                                                                   \
