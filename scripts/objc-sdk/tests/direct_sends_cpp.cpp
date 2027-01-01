@@ -26,6 +26,10 @@ int main() {
     using Self = const void *(const void *, SEL);
     check(reinterpret_cast<Self *>(&objc_msgSend)(object, sel_registerName("self")) == object, "a cast that is called at once");
     check(reinterpret_cast<Self &>(objc_msgSend)(object, sel_registerName("self")) == object, "a reference");
+    Self &kept = reinterpret_cast<Self &>(objc_msgSend);
+    check(kept(object, sel_registerName("self")) == object, "a reference in a variable");
+    static Self &constant = reinterpret_cast<Self &>(objc_msgSend);
+    check(constant(object, sel_registerName("self")) == object, "a reference in a static variable");
     send<void>(object, sel_registerName("release"));
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;

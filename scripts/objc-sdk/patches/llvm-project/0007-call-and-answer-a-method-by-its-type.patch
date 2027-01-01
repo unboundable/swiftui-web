@@ -14,7 +14,7 @@ index 836fdd7..a937a22 100644
  }  // end namespace clang
  
 diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
-index 02d33dd..ddcf6b7 100644
+index 53fab78..d549197 100644
 --- a/clang/lib/CodeGen/CGObjC.cpp
 +++ b/clang/lib/CodeGen/CGObjC.cpp
 @@ -767,6 +767,7 @@ void CodeGenFunction::StartObjCMethod(const ObjCMethodDecl *OMD,
@@ -25,7 +25,7 @@ index 02d33dd..ddcf6b7 100644
    }
  
    args.push_back(OMD->getSelfDecl());
-@@ -4179,6 +4180,7 @@ CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
+@@ -4190,6 +4191,7 @@ CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
  
    const CGFunctionInfo &Info =
        getTypes().arrangeFreeFunctionType(FnTy.castAs<FunctionProtoType>());
@@ -33,7 +33,7 @@ index 02d33dd..ddcf6b7 100644
    llvm::FunctionType *Ty = getTypes().GetFunctionType(Info);
    auto *Fn = llvm::Function::Create(Ty, llvm::GlobalValue::InternalLinkage,
                                      Name, &getModule());
-@@ -4233,4 +4235,115 @@ CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
+@@ -4244,4 +4246,115 @@ CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
    return Fn;
  }
  
@@ -178,12 +178,12 @@ index aad286f..14ec645 100644
                                       const RecordDecl *RD,
                                       const FieldDecl *FD) {
 diff --git a/clang/lib/CodeGen/CodeGenModule.h b/clang/lib/CodeGen/CodeGenModule.h
-index a41882d..39d5b0c 100644
+index cabe82a..79e6398 100644
 --- a/clang/lib/CodeGen/CodeGenModule.h
 +++ b/clang/lib/CodeGen/CodeGenModule.h
-@@ -1024,6 +1024,10 @@ public:
+@@ -1028,6 +1028,10 @@ public:
    llvm::Function *getTypedObjCMessenger(const FunctionDecl *Messenger,
-                                         QualType PointerTy, SourceLocation Loc);
+                                         QualType CastTy, SourceLocation Loc);
  
 +  /// libobjc-wasm: emits what calls and answers a method of this type for code
 +  /// that learns the type at run time.
