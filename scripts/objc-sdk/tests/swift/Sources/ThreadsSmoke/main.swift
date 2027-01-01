@@ -8,9 +8,10 @@
 // 4. each add 1 to one counter 1000000 times under objc_sync_enter.
 // The results are exact only if the threads stdlib, libobjc's locks and the shared memory work together. Then the main
 // thread calls Guarded.h's static inline @try function, which Swift compiles into its own object, with a function that
-// throws; it returns 1 only if swift-frontend keeps that handler. Last it calls LinkTimeGuarded's @try function, which
-// wasm-ld compiles from bitcode; it returns 1 only if the toolset gives wasm-ld the exception options. Each phase
-// prints its name first, so a hang or a trap names the phase that stopped.
+// throws; it returns 1 only if swift-frontend keeps that handler. Next it calls LinkTimeGuarded's @try function, which
+// wasm-ld compiles from bitcode; it returns 1 only if the toolset gives wasm-ld the exception options. Then it lets
+// Objective-C call a method of Derived by its type, for which swift-frontend writes the code. Each phase prints its name
+// first, so a hang or a trap names the phase that stopped.
 import Guarded
 import LinkTimeGuarded
 import ObjectiveC
@@ -22,6 +23,7 @@ class Base<T>: NSObject {}
 
 final class Derived: Base<Int> {
     @objc dynamic func one() -> Int { 1 }
+    @objc(mix:and:with:) dynamic func mix(_ a: Double, _ b: Int64, _ c: Float) -> Double { a + Double(b) + Double(c) }
 }
 
 @objc(ThreadsSmokeUpdated) final class Updated: NSObject {
@@ -113,11 +115,14 @@ print("phase: a header's @catch in Swift's object")
 let caught = GuardedCatch(GuardedThrow)
 print("phase: a @catch that wasm-ld compiles at link time")
 let linkTimeCaught = LinkTimeCatch()
+print("phase: a call to a Swift method by its type")
+let mixed = MixByType(Derived())
 
 let sendsMatch = (0..<threadCount).allSatisfy { sums[$0] == sends }
 let namesMatch = names[0].hasPrefix("_Tt") && names[0] == names[1]
 print("Updated realized on both threads; Base<Int> named \(names[0]) and \(names[1]); " +
       "Derived.one() summed to \((0..<threadCount).map { sums[$0] }) of \(sends) each; counted \(counter.pointee); " +
-      "the header's @catch returned \(caught); the link-time @catch returned \(linkTimeCaught)")
-exit(sendsMatch && namesMatch && counter.pointee == threadCount * increments && caught == 1 && linkTimeCaught == 1
-     ? 0 : 1)
+      "the header's @catch returned \(caught); the link-time @catch returned \(linkTimeCaught); " +
+      "the call by type returned \(mixed)")
+exit(sendsMatch && namesMatch && counter.pointee == threadCount * increments && caught == 1 && linkTimeCaught == 1 &&
+     mixed == 20.75 ? 0 : 1)

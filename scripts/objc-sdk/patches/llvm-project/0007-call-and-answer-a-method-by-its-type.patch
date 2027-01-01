@@ -1,0 +1,193 @@
+diff --git a/clang/include/clang/CodeGen/CodeGenABITypes.h b/clang/include/clang/CodeGen/CodeGenABITypes.h
+index 836fdd7..a937a22 100644
+--- a/clang/include/clang/CodeGen/CodeGenABITypes.h
++++ b/clang/include/clang/CodeGen/CodeGenABITypes.h
+@@ -205,6 +205,10 @@ llvm::Function *getNonTrivialCStructDestructor(CodeGenModule &CGM,
+ /// object.
+ llvm::Constant *emitObjCProtocolObject(CodeGenModule &CGM,
+                                        const ObjCProtocolDecl *p);
++
++/// libobjc-wasm: emits what calls and answers a method of this type for code
++/// that learns the type at run time.
++void emitObjCSignature(CodeGenModule &CGM, const CGFunctionInfo &Info);
+ }  // end namespace CodeGen
+ }  // end namespace clang
+ 
+diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
+index 8be773e..04d64f8 100644
+--- a/clang/lib/CodeGen/CGObjC.cpp
++++ b/clang/lib/CodeGen/CGObjC.cpp
+@@ -767,6 +767,7 @@ void CodeGenFunction::StartObjCMethod(const ObjCMethodDecl *OMD,
+     CGM.SetLLVMFunctionAttributesForDefinition(OMD, Fn);
+   } else {
+     CGM.SetInternalFunctionAttributes(OMD, Fn, FI);
++    CGM.emitObjCSignature(FI);
+   }
+ 
+   args.push_back(OMD->getSelfDecl());
+@@ -4224,4 +4225,122 @@ CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
+   return Fn;
+ }
+ 
++/// WebAssembly checks the type of each call through a pointer. So code that
++/// learns the type of a method at run time, as NSInvocation does, can neither
++/// call the method nor stand in for it. Here the compiler knows the type, and
++/// writes for each WebAssembly type of a method or a message, once per program,
++/// a record in the section objc_signatures:
++///   const char *type;   // The result, then each parameter: 'i' and 'l' for 32
++///                       // and 64 bits, 'f' and 'd' for float and double. 'v':
++///                       // no result. 's': a struct as the result, which goes
++///                       // to the address in the first parameter.
++///   // A value of 32 bits fills the low half of its uint64_t.
++///   void (*call)(void *function, const uint64_t *arguments, uint64_t *result);
++///   void *forward;      // A function of that type, which calls
++/// void objc_forwardFrame(uint64_t *arguments, uint64_t *result, int is_struct);
++/// A program that has no objc_forwardFrame must not use `forward`.
++void CodeGenModule::emitObjCSignature(const CGFunctionInfo &Info) {
++  if (!getTriple().isOSBinFormatWasm())
++    return;
++  llvm::FunctionType *Ty = getTypes().GetFunctionType(Info);
++  if (Ty->isVarArg())
++    return;
++  const bool SRet = ReturnTypeUsesSRet(Info);
++  llvm::LLVMContext &Context = getLLVMContext();
++  SmallString<16> Type;
++  SmallVector<llvm::Type *, 8> Params;
++  llvm::Type *Result = VoidTy;
++  // A parameter of less than 32 bits is 32 bits wide in WebAssembly.
++  auto Lower = [&](llvm::Type *T) -> llvm::Type * {
++    if (T->isPointerTy() || (T->isIntegerTy() && T->getIntegerBitWidth() <= 32))
++      return Type += 'i', Int32Ty;
++    if (T->isIntegerTy(64))
++      return Type += 'l', T;
++    if (T->isFloatTy())
++      return Type += 'f', T;
++    if (T->isDoubleTy())
++      return Type += 'd', T;
++    return nullptr;
++  };
++  if (Ty->getReturnType()->isVoidTy())
++    Type += SRet ? 's' : 'v';
++  else if (!(Result = Lower(Ty->getReturnType())))
++    return;
++  for (llvm::Type *Param : Ty->params()) {
++    llvm::Type *Lowered = Lower(Param);
++    if (!Lowered)
++      return;
++    Params.push_back(Lowered);
++  }
++
++  const std::string RecordName = ("__objc_signature." + Type).str();
++  if (getModule().getNamedValue(RecordName))
++    return;
++  llvm::FunctionType *Lowered = llvm::FunctionType::get(Result, Params, false);
++  auto Share = [&](llvm::GlobalObject *Object) {
++    Object->setVisibility(llvm::GlobalValue::HiddenVisibility);
++    Object->setComdat(getModule().getOrInsertComdat(Object->getName()));
++  };
++  auto Make = [&](llvm::FunctionType *FnTy, const char *Prefix) {
++    auto *Fn = llvm::Function::Create(FnTy, llvm::GlobalValue::LinkOnceODRLinkage,
++                                      Prefix + Type, &getModule());
++    Share(Fn);
++    llvm::AttrBuilder Attrs(Context);
++    addDefaultFunctionDefinitionAttributes(Attrs);
++    Fn->addFnAttrs(Attrs);
++    return Fn;
++  };
++  const llvm::Align Slot(8);
++
++  llvm::Function *Call = Make(
++      llvm::FunctionType::get(VoidTy, {Int8PtrTy, Int8PtrTy, Int8PtrTy}, false),
++      "__objc_call.");
++  llvm::IRBuilder<> Builder(llvm::BasicBlock::Create(Context, "entry", Call));
++  SmallVector<llvm::Value *, 8> Args;
++  for (llvm::Type *Param : Params)
++    Args.push_back(Builder.CreateAlignedLoad(
++        Param,
++        Builder.CreateConstInBoundsGEP1_32(Int64Ty, Call->getArg(1),
++                                           Args.size()),
++        Slot));
++  llvm::Value *Value = Builder.CreateCall(Lowered, Call->getArg(0), Args);
++  if (!Result->isVoidTy())
++    Builder.CreateAlignedStore(Value, Call->getArg(2), Slot);
++  Builder.CreateRetVoid();
++
++  llvm::Function *Forward = Make(Lowered, "__objc_forward.");
++  Builder.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Forward));
++  llvm::Value *Frame = Builder.CreateAlloca(
++      llvm::ArrayType::get(Int64Ty, Params.size() + 1));
++  auto At = [&](unsigned Index) {
++    return Builder.CreateConstInBoundsGEP1_32(Int64Ty, Frame, Index);
++  };
++  Builder.CreateAlignedStore(Builder.getInt64(0), At(Params.size()), Slot);
++  for (llvm::Argument &Arg : Forward->args())
++    Builder.CreateAlignedStore(&Arg, At(Arg.getArgNo()), Slot);
++  llvm::FunctionCallee Handler = getModule().getOrInsertFunction(
++      "objc_forwardFrame",
++      llvm::FunctionType::get(VoidTy, {Int8PtrTy, Int8PtrTy, Int32Ty}, false));
++  if (auto *Fn = dyn_cast<llvm::Function>(Handler.getCallee());
++      Fn && Fn->isDeclaration())
++    Fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
++  Builder.CreateCall(Handler, {Frame, At(Params.size()), Builder.getInt32(SRet)});
++  if (Result->isVoidTy())
++    Builder.CreateRetVoid();
++  else
++    Builder.CreateRet(
++        Builder.CreateAlignedLoad(Result, At(Params.size()), Slot));
++
++  llvm::Constant *Fields[] = {
++      GetAddrOfConstantCString(Type.str().str()).getPointer(), Call, Forward};
++  auto *Init = llvm::ConstantStruct::getAnon(Fields);
++  auto *Record = new llvm::GlobalVariable(
++      getModule(), Init->getType(), /*isConstant=*/false,
++      llvm::GlobalValue::LinkOnceODRLinkage, Init, RecordName);
++  Record->setSection("objc_signatures");
++  Record->setAlignment(getPointerAlign().getAsAlign());
++  Share(Record);
++  addUsedGlobal(Record);
++}
++
+ CGObjCRuntime::~CGObjCRuntime() {}
+diff --git a/clang/lib/CodeGen/CGObjCMac.cpp b/clang/lib/CodeGen/CGObjCMac.cpp
+index 75e5882..8bae836 100644
+--- a/clang/lib/CodeGen/CGObjCMac.cpp
++++ b/clang/lib/CodeGen/CGObjCMac.cpp
+@@ -2104,6 +2104,7 @@ CodeGen::RValue CGObjCCommonMac::EmitMessageSend(
+ 
+   llvm::FunctionCallee Fn = nullptr;
+   if (UseMsgLookup) {
++    CGM.emitObjCSignature(MSI.CallInfo);
+     if (ReceiverCanBeNull)
+       RequiresNullCheck = true;
+   } else if (Method && Method->isDirectMethod()) {
+diff --git a/clang/lib/CodeGen/CodeGenABITypes.cpp b/clang/lib/CodeGen/CodeGenABITypes.cpp
+index aad286f..14ec645 100644
+--- a/clang/lib/CodeGen/CodeGenABITypes.cpp
++++ b/clang/lib/CodeGen/CodeGenABITypes.cpp
+@@ -116,6 +116,11 @@ CodeGen::convertTypeForMemory(CodeGenModule &CGM, QualType T) {
+   return CGM.getTypes().ConvertTypeForMem(T);
+ }
+ 
++void CodeGen::emitObjCSignature(CodeGenModule &CGM,
++                                const CGFunctionInfo &Info) {
++  CGM.emitObjCSignature(Info);
++}
++
+ unsigned CodeGen::getLLVMFieldNumber(CodeGenModule &CGM,
+                                      const RecordDecl *RD,
+                                      const FieldDecl *FD) {
+diff --git a/clang/lib/CodeGen/CodeGenModule.h b/clang/lib/CodeGen/CodeGenModule.h
+index 88cbcbf..81b7b66 100644
+--- a/clang/lib/CodeGen/CodeGenModule.h
++++ b/clang/lib/CodeGen/CodeGenModule.h
+@@ -1035,6 +1035,10 @@ public:
+   llvm::Function *getTypedObjCMessenger(const FunctionDecl *Messenger,
+                                         QualType PointerTy);
+ 
++  /// libobjc-wasm: emits what calls and answers a method of this type for code
++  /// that learns the type at run time.
++  void emitObjCSignature(const CGFunctionInfo &Info);
++
+   /// Return a function pointer for a reference to the given function.
+   /// This correctly handles weak references, but does not apply a
+   /// pointer signature.

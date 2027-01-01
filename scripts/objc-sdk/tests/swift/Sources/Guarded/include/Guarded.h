@@ -10,3 +10,7 @@ static inline int GuardedCatch(void (*fn)(void)) {
 }
 
 void GuardedThrow(void);
+
+// Calls -mix:and:with: by its type, as NSInvocation does, and gives -1 when nothing in the program can. Don't declare the method in
+// an Objective-C file: then clang writes that code, and the test passes without patches/swift/0003.
+double MixByType(id object);

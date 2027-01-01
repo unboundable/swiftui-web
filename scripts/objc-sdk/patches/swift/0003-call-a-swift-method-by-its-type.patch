@@ -1,0 +1,18 @@
+diff --git a/lib/IRGen/GenObjC.cpp b/lib/IRGen/GenObjC.cpp
+index 0b4ef25..6c9770b 100644
+--- a/lib/IRGen/GenObjC.cpp
++++ b/lib/IRGen/GenObjC.cpp
+@@ -1501,6 +1501,13 @@ irgen::emitObjCMethodDescriptorParts(IRGenModule &IGM,
+   }
+   descriptor.silFunction = nullptr;
+ 
++  // libobjc-wasm: NSInvocation finds the code that calls this method by its
++  // type, which no Objective-C file of the app may mention.
++  if (IGM.Triple.isOSBinFormatWasm())
++    clang::CodeGen::emitObjCSignature(
++        IGM.ClangCodeGen->CGM(),
++        *IGM.getSignature(methodType).getForeignInfo().ClangInfo);
++
+   if (auto func = dyn_cast<FuncDecl>(method))
+     descriptor.impl = getObjCMethodPointer(IGM, func, descriptor.silFunction);
+   else if (auto ctor = dyn_cast<ConstructorDecl>(method))
