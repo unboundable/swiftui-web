@@ -24,6 +24,20 @@ objc=(-fobjc-exceptions -fblocks -fno-objc-arc)
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 status=0
+# link_and_run <program> [linker option]
+link_and_run() {
+  local name="$1" label="$1${2:+ with $2}" rc=0
+  if ! "$usr/bin/clang++" "${common[@]}" "${cxx_options[@]}" "$out/$name.o" -lobjc "${link_options[@]}" ${2:+"-Wl,$2"} \
+    -o "$out/$name.wasm" 2> "$out/$name.err"; then
+    echo "FAIL $label: link, its whole output:"; sed 's/^/  /' "$out/$name.err"; status=1; return
+  fi
+  "$here/wasm-run.sh" "$wasmtime" "$out/$name.wasm" > "$out/$name.out" 2>&1 || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "PASS $label: $(tail -1 "$out/$name.out")"
+  else
+    echo "FAIL $label (exit $rc), its whole output:"; sed 's/^/  /' "$out/$name.out"; status=1
+  fi
+}
 for src in "$here"/*.c "$here"/*.cpp "$here"/*.m "$here"/*.mm; do
   [ -f "$src" ] || continue
   name="$(basename "${src%.*}")"
@@ -37,18 +51,10 @@ for src in "$here"/*.c "$here"/*.cpp "$here"/*.m "$here"/*.mm; do
   if ! "${compile[@]}" -c "$src" -o "$out/$name.o" 2> "$out/$name.err"; then
     echo "FAIL $name: compile, its whole output:"; sed 's/^/  /' "$out/$name.err"; status=1; continue
   fi
-  if ! "$usr/bin/clang++" "${common[@]}" "${cxx_options[@]}" "$out/$name.o" -lobjc "${link_options[@]}" \
-    -o "$out/$name.wasm" 2> "$out/$name.err"; then
-    echo "FAIL $name: link, its whole output:"; sed 's/^/  /' "$out/$name.err"; status=1; continue
-  fi
-  rc=0
-  "$here/wasm-run.sh" "$wasmtime" "$out/$name.wasm" > "$out/$name.out" 2>&1 || rc=$?
-  if [ "$rc" = 0 ]; then
-    echo "PASS $name: $(tail -1 "$out/$name.out")"
-  else
-    echo "FAIL $name (exit $rc), its whole output:"; sed 's/^/  /' "$out/$name.out"; status=1
-  fi
+  link_and_run "$name"
 done
+# Don't drop this second link: wasm-ld has two places that keep one record of each type, and the links above use only the other one.
+link_and_run call_by_type --no-gc-sections
 # Each file in refused/ holds code that cannot work on WebAssembly. Its first line is the error that the compiler must give, at the line
 # of the cast: an app has many such casts, often from a macro of a library.
 for src in "$here"/refused/*; do
