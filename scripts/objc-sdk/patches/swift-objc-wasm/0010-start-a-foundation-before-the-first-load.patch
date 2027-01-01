@@ -1,5 +1,5 @@
 diff --git a/runtime/include/objc/objc-internal.h b/runtime/include/objc/objc-internal.h
-index 11c0f10..35dd3ad 100644
+index 11c0f10..28bb34d 100644
 --- a/runtime/include/objc/objc-internal.h
 +++ b/runtime/include/objc/objc-internal.h
 @@ -27,6 +27,10 @@ OBJC_EXPORT BOOL objc_isUniquelyReferenced(id _Nullable obj);
@@ -7,7 +7,7 @@ index 11c0f10..35dd3ad 100644
  OBJC_EXPORT void _objc_setClassCopyFixupHandler(_objc_classCopyFixupHandler _Nonnull newFixupHandler);
  
 +/* A Foundation can define this function. The runtime calls it once, when every class is known and before the first +load. Don't start a
-+ * Foundation from a constructor: a +load may use all of its classes, and every +load runs before the constructors. */
++ * Foundation from a constructor: a +load may use all of its classes, and every +load runs before the constructors that have no number. */
 +OBJC_EXPORT void _objc_foundation_start(void) __attribute__((weak));
 +
  /* Root implementations of NSObject's reference counting and allocation. */
@@ -35,14 +35,22 @@ index 95947e0..74bdbb3 100644
  
  /* +load runs without the runtime lock, like +initialize. */
 diff --git a/runtime/src/image.c b/runtime/src/image.c
-index 1ce226f..a9adbbc 100644
+index 1ce226f..fb9e126 100644
 --- a/runtime/src/image.c
 +++ b/runtime/src/image.c
-@@ -69,6 +69,7 @@ void objc_load_images(void) {
+@@ -69,11 +69,15 @@ void objc_load_images(void) {
          for (void **p = SECTION_BEGIN(objc_nlclslist); p < SECTION_END(objc_nlclslist); p++)
              if (*p) class_realize((Class)*p);
      }
 +    if (_objc_foundation_start) _objc_foundation_start();
  
++    /* Don't leave this pool out: nothing releases what a +load autoreleases on the first thread before the program ends. */
++    void *pool = objc_autoreleasePoolPush();
      for (void **p = SECTION_BEGIN(objc_nlclslist); p < SECTION_END(objc_nlclslist); p++)
          if (*p) class_call_load((Class)*p);
+     for (void **p = SECTION_BEGIN(objc_nlcatlist); p < SECTION_END(objc_nlcatlist); p++)
+         if (*p) category_call_load((category_t *)*p);
++    objc_autoreleasePoolPop(pool);
+ }
+ 
+ __attribute__((constructor(101))) static void objc_init(void) {

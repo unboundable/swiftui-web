@@ -54,16 +54,28 @@ void _objc_foundation_start(void) {
 @end
 @implementation LoadedByCategory
 @end
+@interface Temporary : NSObject
+@end
+@implementation Temporary
+- (void)dealloc {
+    note('d');
+    [super dealloc];
+}
+@end
 @interface LoadedByCategory (Only)
 @end
 @implementation LoadedByCategory (Only)
-+ (void)load { note('3'); }
++ (void)load {
+    note('3');
+    [[[Temporary alloc] init] autorelease];
+}
 @end
 __attribute__((constructor)) static void construct(void) { note('c'); }
 
 static void test_loads(void) {
-    if (strcmp(order, "Fab123c")) printf("  got %s\n", order);
-    check(!strcmp(order, "Fab123c"), "the start of a Foundation, then each +load once: of a superclass, its subclass, the categories, and then the constructors");
+    if (strcmp(order, "Fab123dc")) printf("  got %s\n", order);
+    check(!strcmp(order, "Fab123dc"),
+          "the start of a Foundation, then each +load once: of a superclass, its subclass, the categories, and then what they autoreleased goes, before the constructors");
 }
 
 @interface Problem : NSObject
