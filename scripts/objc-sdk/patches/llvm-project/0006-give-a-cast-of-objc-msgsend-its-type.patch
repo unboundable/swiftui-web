@@ -1,0 +1,271 @@
+diff --git a/clang/lib/CodeGen/CGExpr.cpp b/clang/lib/CodeGen/CGExpr.cpp
+index b5debd9..cfe98f1 100644
+--- a/clang/lib/CodeGen/CGExpr.cpp
++++ b/clang/lib/CodeGen/CGExpr.cpp
+@@ -1327,6 +1327,11 @@ static Address EmitPointerWithAlignment(const Expr *E, LValueBaseInfo *BaseInfo,
+     case CK_BitCast:
+     case CK_NoOp:
+     case CK_AddressSpaceConversion:
++      // libobjc-wasm: don't look through the cast of a function. A cast of
++      // objc_msgSend is a function of its own, which VisitCastExpr gives.
++      if (CGF.getTarget().getTriple().isWasm() &&
++          E->getType()->isFunctionPointerType())
++        break;
+       if (auto PtrTy = CE->getSubExpr()->getType()->getAs<PointerType>()) {
+         if (PtrTy->getPointeeType()->isVoidType())
+           break;
+@@ -1828,6 +1833,14 @@ CodeGenFunction::tryEmitAsConstant(const DeclRefExpr *RefExpr) {
+   if (result.HasSideEffects)
+     return ConstantEmission();
+ 
++  // libobjc-wasm: don't fold a variable that holds a cast of objc_msgSend. An
++  // error about the type of the cast would have no file and no line here.
++  if (result.Val.isLValue())
++    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(
++            result.Val.getLValueBase().dyn_cast<const ValueDecl *>()))
++      if (CGM.isObjCMessenger(FD))
++        return ConstantEmission();
++
+   // In CUDA/HIP device compilation, a lambda may capture a reference variable
+   // referencing a global host variable by copy. In this case the lambda should
+   // make a copy of the value of the global host variable. The DRE of the
+@@ -5677,6 +5690,14 @@ LValue CodeGenFunction::EmitCastLValue(const CastExpr *E) {
+     const auto *CE = cast<ExplicitCastExpr>(E);
+ 
+     CGM.EmitExplicitCastExprType(CE, this);
++    // libobjc-wasm: a reference to objc_msgSend as a function of another type.
++    if (const auto *Ref =
++            dyn_cast<DeclRefExpr>(E->getSubExpr()->IgnoreParens()))
++      if (const auto *FD = dyn_cast<FunctionDecl>(Ref->getDecl()))
++        if (llvm::Function *Typed = CGM.getTypedObjCMessenger(
++                FD, getContext().getPointerType(E->getType()), E->getExprLoc()))
++          return MakeAddrLValue(Address(Typed, Int8Ty, CharUnits::One()),
++                                E->getType(), AlignmentSource::Decl);
+     LValue LV = EmitLValue(E->getSubExpr());
+     Address V = LV.getAddress().withElementType(
+         ConvertTypeForMem(CE->getTypeAsWritten()->getPointeeType()));
+diff --git a/clang/lib/CodeGen/CGExprConstant.cpp b/clang/lib/CodeGen/CGExprConstant.cpp
+index 0cc468c..f6cf5b7 100644
+--- a/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -1873,6 +1873,7 @@ llvm::Constant *ConstantEmitter::tryEmitPrivateForVarInit(const VarDecl &D) {
+   QualType destType = D.getType();
+   const Expr *E = D.getInit();
+   assert(E && "No initializer to emit");
++  ExprLoc = E->getExprLoc();
+ 
+   if (!destType->isReferenceType()) {
+     QualType nonMemoryDestType = getNonMemoryType(CGM, destType);
+@@ -2018,6 +2019,7 @@ llvm::Constant *ConstantEmitter::emitForMemory(CodeGenModule &CGM,
+ llvm::Constant *ConstantEmitter::tryEmitPrivate(const Expr *E,
+                                                 QualType destType) {
+   assert(!destType->isVoidType() && "can't emit a void constant");
++  ExprLoc = E->getExprLoc();
+ 
+   if (!destType->isReferenceType())
+     if (llvm::Constant *C = ConstExprEmitter(*this).Visit(E, destType))
+@@ -2236,6 +2238,8 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
+     };
+ 
+     if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
++      if (llvm::Function *Typed = CGM.getTypedObjCMessenger(FD, DestType, Emitter.ExprLoc))
++        return ConstantLValue(Typed);
+       llvm::Constant *C = CGM.getRawFunctionPointer(FD);
+       if (FD->getType()->isCFIUncheckedCalleeFunctionType())
+         C = llvm::NoCFIValue::get(cast<llvm::GlobalValue>(C));
+diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
+index 44931d0..bfacb58 100644
+--- a/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -2442,6 +2442,16 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+   case CK_BlockPointerToObjCPointerCast:
+   case CK_AnyPointerToBlockPointerCast:
+   case CK_BitCast: {
++    const Expr *Named = E->IgnoreParenCasts();
++    if (const auto *Address = dyn_cast<UnaryOperator>(Named);
++        Address && Address->getOpcode() == UO_AddrOf)
++      Named = Address->getSubExpr()->IgnoreParens();
++    if (const auto *Ref = dyn_cast<DeclRefExpr>(Named))
++      if (const auto *FD = dyn_cast<FunctionDecl>(Ref->getDecl()))
++        if (llvm::Function *Typed = CGF.CGM.getTypedObjCMessenger(
++                FD, DestTy, CE->getExprLoc()))
++          return Typed;
++
+     Value *Src = Visit(E);
+     llvm::Type *SrcTy = Src->getType();
+     llvm::Type *DstTy = ConvertType(DestTy);
+diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
+index 24b6ce7..53fab78 100644
+--- a/clang/lib/CodeGen/CGObjC.cpp
++++ b/clang/lib/CodeGen/CGObjC.cpp
+@@ -10,6 +10,7 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
++#include "CGCXXABI.h"
+ #include "CGDebugInfo.h"
+ #include "CGObjCRuntime.h"
+ #include "CodeGenFunction.h"
+@@ -4126,4 +4127,124 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
+   }
+ }
+ 
++bool CodeGenModule::isObjCMessenger(const FunctionDecl *FD) const {
++  return getTriple().isOSBinFormatWasm() && FD->getIdentifier() &&
++         FD->isExternC() &&
++         (FD->getName() == "objc_msgSend" ||
++          FD->getName() == "objc_msgSendSuper");
++}
++
++/// One objc_msgSend cannot pass on arguments that it does not know, because
++/// WebAssembly checks the type of each call through a pointer. So a cast gives
++/// a function of exactly that type, which looks the method up and calls it.
++/// Don't ask for SEL as the second parameter: C and C++ files send messages this
++/// way too, and there it is any pointer.
++llvm::Function *
++CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
++                                     QualType CastTy, SourceLocation Loc) {
++  if (!isObjCMessenger(Messenger) || (!CastTy->isFunctionPointerType() &&
++                                      !CastTy->isFunctionReferenceType()))
++    return nullptr;
++  const bool IsSuper = Messenger->getName() == "objc_msgSendSuper";
++  // Don't keep noreturn: the name of the function does not show it, so a cast
++  // without it would get the same function, and lose the code after the call.
++  const auto *Given = CastTy->getPointeeType()->castAs<FunctionType>();
++  const QualType Returning(
++      getContext().adjustFunctionType(Given,
++                                      Given->getExtInfo().withNoReturn(false)),
++      0);
++  const CanQualType FnTy = Returning->getCanonicalTypeUnqualified();
++  const auto *Proto = dyn_cast<FunctionProtoType>(FnTy);
++  const std::string Cast =
++      ("on WebAssembly a cast of " + Messenger->getName()).str();
++  if (!Proto) {
++    Error(Loc, Cast + " needs the types of the method's parameters");
++    return nullptr;
++  }
++  if (Proto->getNumParams() < 2 || !Proto->getParamType(1)->isPointerType())
++    return nullptr;
++  if (Proto->isVariadic()) {
++    Error(Loc, Cast + " cannot have ... in its type; write the types of the "
++                      "method's parameters, or a message expression for a "
++                      "method with variable arguments");
++    return nullptr;
++  }
++  if (!getTypes().isFuncTypeConvertible(Proto)) {
++    QualType Missing = Proto->getReturnType();
++    for (QualType Param : Proto->param_types())
++      if (Param->isIncompleteType())
++        Missing = Param;
++    Error(Loc, Cast + " needs the definition of " +
++                   Missing.getAsString(getContext().getPrintingPolicy()) +
++                   "; that of a template counts from its first use, as in "
++                   "sizeof");
++    return nullptr;
++  }
++
++  SmallString<128> Name(Messenger->getName());
++  llvm::raw_svector_ostream Out(Name);
++  Out << '.';
++  getCXXABI().getMangleContext().mangleCanonicalTypeName(FnTy, Out);
++  if (llvm::Function *Made = getModule().getFunction(Name))
++    return Made;
++
++  const CGFunctionInfo &Info =
++      getTypes().arrangeFreeFunctionType(FnTy.castAs<FunctionProtoType>());
++  llvm::FunctionType *Ty = getTypes().GetFunctionType(Info);
++  auto *Fn = llvm::Function::Create(Ty, llvm::GlobalValue::InternalLinkage,
++                                    Name, &getModule());
++  SetInternalFunctionAttributes(GlobalDecl(), Fn, Info);
++
++  llvm::LLVMContext &Context = getLLVMContext();
++  llvm::IRBuilder<> Builder(llvm::BasicBlock::Create(Context, "entry", Fn));
++  const bool SRet = ReturnTypeUsesSRet(Info);
++  auto Return = [&](llvm::Value *Result) {
++    if (Ty->getReturnType()->isVoidTy())
++      Builder.CreateRetVoid();
++    else
++      Builder.CreateRet(Result);
++  };
++  SmallVector<llvm::Value *, 8> Args;
++  for (llvm::Argument &Arg : Fn->args())
++    Args.push_back(&Arg);
++  llvm::Value *Receiver = Args[SRet], *Selector = Args[SRet + 1];
++  if (IsSuper) {
++    // The method takes the receiver, the first field of struct objc_super.
++    Args[SRet] = Builder.CreateAlignedLoad(Int8PtrTy, Receiver,
++                                           getPointerAlign().getAsAlign());
++  } else {
++    auto *Nil = llvm::BasicBlock::Create(Context, "nil", Fn);
++    auto *Send = llvm::BasicBlock::Create(Context, "send", Fn);
++    Builder.CreateCondBr(Builder.CreateIsNull(Receiver), Nil, Send);
++    Builder.SetInsertPoint(Nil);
++    if (SRet) {
++      const ASTContext &C = getContext();
++      const QualType Result = Proto->getReturnType();
++      Builder.CreateMemSet(Args[0], Builder.getInt8(0),
++                           C.getTypeSizeInChars(Result).getQuantity(),
++                           C.getTypeAlignInChars(Result).getAsAlign());
++    }
++    // Don't ask LLVM for a null of type void: it has none, and a compiler
++    // without assertions then runs on in whatever code comes next.
++    llvm::Type *Kind = Ty->getReturnType();
++    Return(Kind->isVoidTy() ? nullptr : llvm::Constant::getNullValue(Kind));
++    Builder.SetInsertPoint(Send);
++  }
++
++  llvm::Type *Pointers[] = {Int8PtrTy, Int8PtrTy};
++  llvm::FunctionCallee Find = CreateRuntimeFunction(
++      llvm::FunctionType::get(Int8PtrTy, Pointers, false),
++      IsSuper ? "objc_msgLookupSuper" : "objc_msgLookup");
++  llvm::Value *Imp = Builder.CreateCall(Find, {Receiver, Selector});
++  llvm::CallInst *Call = Builder.CreateCall(Ty, Imp, Args);
++  llvm::AttributeList Attrs;
++  unsigned CallingConv;
++  ConstructAttributeList(Name, Info, CGCalleeInfo(), Attrs, CallingConv,
++                         /*AttrOnCallSite=*/true, /*IsThunk=*/false);
++  Call->setAttributes(Attrs);
++  Call->setCallingConv(static_cast<llvm::CallingConv::ID>(CallingConv));
++  Return(Call);
++  return Fn;
++}
++
+ CGObjCRuntime::~CGObjCRuntime() {}
+diff --git a/clang/lib/CodeGen/CodeGenModule.h b/clang/lib/CodeGen/CodeGenModule.h
+index cb013fe..cabe82a 100644
+--- a/clang/lib/CodeGen/CodeGenModule.h
++++ b/clang/lib/CodeGen/CodeGenModule.h
+@@ -1018,6 +1018,16 @@ public:
+   // Return the function body address of the given function.
+   llvm::Constant *GetFunctionStart(const ValueDecl *Decl);
+ 
++  /// libobjc-wasm: whether a cast of the function gives another function.
++  bool isObjCMessenger(const FunctionDecl *FD) const;
++
++  /// libobjc-wasm: the function that objc_msgSend or objc_msgSendSuper stands
++  /// for when it is cast to the function pointer or reference CastTy, or null for
++  /// any other function or type. A type that no such function can have is an
++  /// error at Loc.
++  llvm::Function *getTypedObjCMessenger(const FunctionDecl *Messenger,
++                                        QualType CastTy, SourceLocation Loc);
++
+   /// Return a function pointer for a reference to the given function.
+   /// This correctly handles weak references, but does not apply a
+   /// pointer signature.
+diff --git a/clang/lib/CodeGen/ConstantEmitter.h b/clang/lib/CodeGen/ConstantEmitter.h
+index 581b05a..d7d00d2 100644
+--- a/clang/lib/CodeGen/ConstantEmitter.h
++++ b/clang/lib/CodeGen/ConstantEmitter.h
+@@ -44,6 +44,12 @@ private:
+   /// Used for generating appropriate placeholders.
+   LangAS DestAddressSpace = LangAS::Default;
+ 
++public:
++  /// libobjc-wasm: where the expression is, for an error about its value.
++  SourceLocation ExprLoc;
++
++private:
++
+   llvm::SmallVector<std::pair<llvm::Constant *, llvm::GlobalVariable*>, 4>
+     PlaceholderAddresses;
+ 

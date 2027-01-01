@@ -1,0 +1,33 @@
+diff --git a/runtime/include/objc/objc-internal.h b/runtime/include/objc/objc-internal.h
+index 9a9bb7b..11c0f10 100644
+--- a/runtime/include/objc/objc-internal.h
++++ b/runtime/include/objc/objc-internal.h
+@@ -83,6 +83,28 @@ OBJC_EXPORT void objc_moveWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnu
+  * there is something to clear. */
+ OBJC_EXPORT void objc_clear_deallocating(id _Nonnull obj);
+ 
++/* Calls by a type that is known only at run time, as NSInvocation and -forwardInvocation: need them. WebAssembly checks the type of each
++ * call through a pointer, so the compiler writes the code: one objc_signature for each WebAssembly type of a method or a message in the
++ * program. `type` has a letter for the result and one for each parameter, self and _cmd included:
++ *   'i' and 'l'  32 and 64 bits: integers, pointers, and as 'i' the address of a struct or union that is passed by value
++ *   'f' and 'd'  float and double; a struct with one member is passed as that member
++ *   'v'          no result
++ *   's'          a struct as the result: the first parameter, an 'i', is the address where it goes
++ * A frame has 8 bytes for each parameter, and the value starts at the first. Extend an integer of 8 or 16 bits to 32, by its sign when it
++ * has one: the method relies on it. `result` may be NULL only when the type starts with 'v' or 's': the call writes to it without a
++ * look, and WebAssembly does not stop at address 0. For a struct that is passed by value, don't give `call` the address of a value that
++ * you keep: the method owns what is there and may write to it, so give it a copy. */
++typedef struct objc_signature {
++    const char * _Nonnull type;
++    void (* _Nonnull call)(IMP _Nonnull imp, const uint64_t * _Nonnull frame, uint64_t * _Nullable result);
++    IMP _Nonnull forward;   /* hands its arguments to objc_forwardFrame */
++} objc_signature;
++extern const objc_signature __start_objc_signatures[] __attribute__((weak, visibility("hidden")));
++extern const objc_signature __stop_objc_signatures[] __attribute__((weak, visibility("hidden")));
++/* A Foundation defines this one. Without it the program must not call `forward`. Don't write an integer result of 8 or 16 bits at its own
++ * size: extend it to 32 as in a frame, or the sender reads a negative number as a positive one. */
++OBJC_EXPORT void objc_forwardFrame(uint64_t * _Nonnull frame, uint64_t * _Nonnull result, int struct_result);
++
+ OBJC_EXPORT int objc_sync_enter(id _Nullable obj);
+ OBJC_EXPORT int objc_sync_exit(id _Nullable obj);
+ 

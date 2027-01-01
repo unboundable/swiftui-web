@@ -1,0 +1,30 @@
+diff --git a/include/swift/Runtime/RuntimeFunctions.def b/include/swift/Runtime/RuntimeFunctions.def
+index 12178b2..b0583fa 100644
+--- a/include/swift/Runtime/RuntimeFunctions.def
++++ b/include/swift/Runtime/RuntimeFunctions.def
+@@ -1972,19 +1972,22 @@ FUNCTION(ObjCAllocWithZone, objc2, objc_allocWithZone,
+          EFFECT(RuntimeEffect::Allocating),
+          UNKNOWN_MEMEFFECTS)
+ // libobjc-wasm: lookup-based dispatch for targets without messenger trampolines.
++// Don't add NoUnwind: a lookup throws for an unknown selector, and a module that
++// holds clang's code too has one declaration for both. With it clang's @try
++// around a message loses its handler.
+ FUNCTION(ObjCMsgLookup, objc2, objc_msgLookup,
+          C_CC, AlwaysAvailable,
+-         RETURNS(PtrTy), ARGS(ObjCPtrTy, ObjCSELTy), ATTRS(NoUnwind),
++         RETURNS(PtrTy), ARGS(ObjCPtrTy, ObjCSELTy), NO_ATTRS,
+          EFFECT(RuntimeEffect::ObjectiveC),
+          UNKNOWN_MEMEFFECTS)
+ FUNCTION(ObjCMsgLookupSuper, objc2, objc_msgLookupSuper,
+          C_CC, AlwaysAvailable,
+-         RETURNS(PtrTy), ARGS(ObjCSuperPtrTy, ObjCSELTy), ATTRS(NoUnwind),
++         RETURNS(PtrTy), ARGS(ObjCSuperPtrTy, ObjCSELTy), NO_ATTRS,
+          EFFECT(RuntimeEffect::ObjectiveC),
+          UNKNOWN_MEMEFFECTS)
+ FUNCTION(ObjCMsgLookupSuper2, objc2, objc_msgLookupSuper2,
+          C_CC, AlwaysAvailable,
+-         RETURNS(PtrTy), ARGS(ObjCSuperPtrTy, ObjCSELTy), ATTRS(NoUnwind),
++         RETURNS(PtrTy), ARGS(ObjCSuperPtrTy, ObjCSELTy), NO_ATTRS,
+          EFFECT(RuntimeEffect::ObjectiveC),
+          UNKNOWN_MEMEFFECTS)
+ 

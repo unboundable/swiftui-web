@@ -1,0 +1,31 @@
+diff --git a/lld/wasm/InputFiles.cpp b/lld/wasm/InputFiles.cpp
+index 387b5eb10..6752fb8dc 100644
+--- a/lld/wasm/InputFiles.cpp
++++ b/lld/wasm/InputFiles.cpp
+@@ -571,6 +571,10 @@ void ObjFile::parse(bool ignoreComdats) {
+     else
+       seg = make<InputSegment>(s, this);
+     seg->discarded = isExcludedByComdat(seg);
++    // libobjc-wasm: without --gc-sections a segment starts out live, and nothing
++    // looks at `discarded` later.
++    if (seg->discarded)
++      seg->live = false;
+     // Older object files did not include WASM_SEG_FLAG_TLS and instead
+     // relied on the naming convention.  To maintain compat with such objects
+     // we still imply the TLS flag based on the name of the segment.
+diff --git a/lld/wasm/MarkLive.cpp b/lld/wasm/MarkLive.cpp
+index 2b2cf19f1..810c71921 100644
+--- a/lld/wasm/MarkLive.cpp
++++ b/lld/wasm/MarkLive.cpp
+@@ -99,8 +99,10 @@ void MarkLive::enqueueInitFunctions(const ObjFile *obj) {
+ // Mark segments flagged by segment-level no-strip. Segment-level no-strip is
+ // usually used to retain segments without having symbol table entry.
+ void MarkLive::enqueueRetainedSegments(const ObjFile *file) {
++  // libobjc-wasm: don't keep a segment whose comdat group lost to the one of
++  // another file. It would be in the program once per object file.
+   for (InputChunk *chunk : file->segments)
+-    if (chunk->isRetained())
++    if (chunk->isRetained() && !chunk->discarded)
+       enqueue(chunk);
+ }
+ 
