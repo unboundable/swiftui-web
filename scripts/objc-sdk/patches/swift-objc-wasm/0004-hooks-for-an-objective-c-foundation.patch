@@ -1,0 +1,172 @@
+diff --git a/runtime/include/objc/objc-exception.h b/runtime/include/objc/objc-exception.h
+index 10f9429..31a825e 100644
+--- a/runtime/include/objc/objc-exception.h
++++ b/runtime/include/objc/objc-exception.h
+@@ -16,6 +16,11 @@ OBJC_EXPORT id _Nullable objc_begin_catch(void * _Nullable exc_buf);
+ OBJC_EXPORT void objc_end_catch(void);
+ OBJC_EXPORT void objc_terminate(void) __attribute__((noreturn));
+ 
++/* objc_exception_throw throws the object that the preprocessor returns. */
++typedef id _Nonnull (*objc_exception_preprocessor)(id _Nonnull exception);
++OBJC_EXPORT objc_exception_preprocessor _Nonnull
++objc_setExceptionPreprocessor(objc_exception_preprocessor _Nonnull fn);
++
+ typedef void (*objc_uncaught_exception_handler)(id _Null_unspecified exception);
+ OBJC_EXPORT objc_uncaught_exception_handler _Nonnull
+ objc_setUncaughtExceptionHandler(objc_uncaught_exception_handler _Nullable fn);
+diff --git a/runtime/include/objc/objc-internal.h b/runtime/include/objc/objc-internal.h
+index fdbff7f..61f23e5 100644
+--- a/runtime/include/objc/objc-internal.h
++++ b/runtime/include/objc/objc-internal.h
+@@ -77,6 +77,8 @@ OBJC_EXPORT id _Nullable objc_loadWeakRetained(id _Nullable * _Nonnull location)
+ OBJC_EXPORT void objc_destroyWeak(id _Nullable * _Nonnull location);
+ OBJC_EXPORT void objc_copyWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnull from);
+ OBJC_EXPORT void objc_moveWeak(id _Nullable * _Nonnull to, id _Nullable * _Nonnull from);
++/* Sets every weak reference to an object to nil, for an object that is freed without -[NSObject dealloc]. */
++OBJC_EXPORT void objc_clear_deallocating(id _Nonnull obj);
+ 
+ OBJC_EXPORT int objc_sync_enter(id _Nullable obj);
+ OBJC_EXPORT int objc_sync_exit(id _Nullable obj);
+@@ -91,6 +93,10 @@ OBJC_EXPORT void objc_setProperty_nonatomic_copy(id _Nullable self, SEL _Nonnull
+ OBJC_EXPORT void objc_copyStruct(void * _Nonnull dest, const void * _Nonnull src, ptrdiff_t size, BOOL atomic, BOOL hasStrong);
+ OBJC_EXPORT void objc_copyCppObjectAtomic(void * _Nonnull dest, const void * _Nonnull src, void (* _Nonnull copyHelper)(void * _Nonnull dest, const void * _Nonnull source));
+ 
++/* The type of a protocol's method with the class names of its objects, which protocol_getMethodDescription leaves out. */
++OBJC_EXPORT const char * _Nullable
++_protocol_getMethodTypeEncoding(Protocol * _Nullable proto, SEL _Nonnull sel, BOOL isRequiredMethod, BOOL isInstanceMethod);
++
+ /* Diagnostics. */
+ OBJC_EXPORT void _objc_fatal(const char * _Nonnull fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
+ OBJC_EXPORT void _objc_inform(const char * _Nonnull fmt, ...) __attribute__((format(printf, 1, 2)));
+diff --git a/runtime/src/class.c b/runtime/src/class.c
+index 83d2d8d..fe27421 100644
+--- a/runtime/src/class.c
++++ b/runtime/src/class.c
+@@ -1069,7 +1069,7 @@ void *objc_destructInstance(id obj) {
+     if (cls && !cls_is_stub(cls) && cls_is_realized(cls) && (cls_rw(cls)->flags & RW_HAS_CXX_DTOR))
+         object_cxx_destruct(obj, cls);
+     assoc_remove_all(obj);
+-    weak_clear(obj);
++    objc_clear_deallocating(obj);
+     refcount_forget(obj);
+     return obj;
+ }
+diff --git a/runtime/src/internal.h b/runtime/src/internal.h
+index fa8f90a..288a56e 100644
+--- a/runtime/src/internal.h
++++ b/runtime/src/internal.h
+@@ -213,7 +213,6 @@ void protocol_list_canonicalize(protocol_list_t *list);
+ void refcount_forget(id obj);
+ bool obj_is_deallocating(id obj);
+ void weak_init(void);
+-void weak_clear(id obj);
+ void assoc_init(void);
+ void assoc_remove_all(id obj);
+ void autorelease_init(void);
+diff --git a/runtime/src/misc.c b/runtime/src/misc.c
+index f30a895..6cb2cfd 100644
+--- a/runtime/src/misc.c
++++ b/runtime/src/misc.c
+@@ -46,6 +46,9 @@ TRAP_STUB(_objc_msgForward_stret)
+ 
+ static objc_uncaught_exception_handler uncaught_handler;
+ 
++static id exception_unchanged(id exception) { return exception; }
++static objc_exception_preprocessor exception_preprocessor = exception_unchanged;
++
+ #if defined(__wasm_exception_handling__)
+ 
+ /* ---- exceptions: C++ exceptions with Objective-C type info ---- */
+@@ -115,6 +118,7 @@ static void *destroy_exception(void *thrown) {
+ }
+ 
+ void objc_exception_throw(id exception) {
++    exception = exception_preprocessor(exception);
+     struct objc_exception *exc = __cxa_allocate_exception(sizeof *exc);
+     exc->obj = objc_retain(exception);
+     exc->tinfo.vtable = objc_ehtype_vtable + 2;
+@@ -133,6 +137,7 @@ void objc_terminate(void) { _ZSt9terminatev(); }
+ /* ---- exceptions: unsupported without WebAssembly exception handling ---- */
+ 
+ void objc_exception_throw(id exception) {
++    exception = exception_preprocessor(exception);
+     if (uncaught_handler) uncaught_handler(exception);
+     _objc_fatal("libobjc-wasm: Objective-C exceptions are not supported on WebAssembly: uncaught exception %p of class %s",
+                 (void *)exception, exception ? cls_name(exception->isa) : "nil");
+@@ -145,6 +150,12 @@ void objc_terminate(void) { _objc_fatal("libobjc-wasm: objc_terminate"); }
+ 
+ #endif
+ 
++objc_exception_preprocessor objc_setExceptionPreprocessor(objc_exception_preprocessor fn) {
++    objc_exception_preprocessor old = exception_preprocessor;
++    exception_preprocessor = fn;
++    return old;
++}
++
+ objc_uncaught_exception_handler objc_setUncaughtExceptionHandler(objc_uncaught_exception_handler fn) {
+     objc_uncaught_exception_handler old = uncaught_handler;
+     uncaught_handler = fn;
+diff --git a/runtime/src/protocol.c b/runtime/src/protocol.c
+index 994cd53..0048dd8 100644
+--- a/runtime/src/protocol.c
++++ b/runtime/src/protocol.c
+@@ -128,6 +128,31 @@ struct objc_method_description protocol_getMethodDescription(Protocol *proto, SE
+     return d;
+ }
+ 
++/* Don't reorder these lists: the compiler puts the extended types of a protocol's methods into one array in this order. */
++static const char *extended_types(protocol_t *p, SEL sel, method_list_t *wanted) {
++    if (!PROTOCOL_HAS_EXTENDED_METHOD_TYPES(p) || !p->extendedMethodTypes) return NULL;
++    method_list_t *lists[] = { p->instanceMethods, p->classMethods, p->optionalInstanceMethods, p->optionalClassMethods };
++    const char **types = p->extendedMethodTypes;
++    for (unsigned i = 0; i < 4; i++) {
++        if (!lists[i]) continue;
++        if (lists[i] == wanted)
++            for (uint32_t m = 0; m < wanted->count; m++) if (wanted->first[m].name == sel) return types[m];
++        types += lists[i]->count;
++    }
++    return NULL;
++}
++
++const char *_protocol_getMethodTypeEncoding(Protocol *proto, SEL sel, BOOL required, BOOL instance) {
++    RUNTIME_LOCKED();
++    if (!proto || !sel) return NULL;
++    protocol_t *p = (protocol_t *)proto;
++    protocol_fixup(p);
++    const char *types = extended_types(p, sel, *select_list(p, required, instance));
++    for (uintptr_t i = 0; !types && p->protocols && i < p->protocols->count; i++)
++        types = _protocol_getMethodTypeEncoding((Protocol *)p->protocols->list[i], sel, required, instance);
++    return types;
++}
++
+ struct objc_method_description *protocol_copyMethodDescriptionList(Protocol *proto, BOOL required, BOOL instance, unsigned int *outCount) {
+     RUNTIME_LOCKED();
+     if (!proto) { if (outCount) *outCount = 0; return NULL; }
+diff --git a/runtime/src/refcount.c b/runtime/src/refcount.c
+index 06ba929..49c21db 100644
+--- a/runtime/src/refcount.c
++++ b/runtime/src/refcount.c
+@@ -96,7 +96,9 @@ bool _objc_rootTryRetain(id obj) {
+ 
+ bool _objc_rootIsDeallocating(id obj) { return obj_is_deallocating(obj); }
+ id _objc_rootAutorelease(id obj) { autorelease_add(obj); return obj; }
+-id _objc_rootAlloc(Class cls) { return _objc_rootAllocWithZone(cls, NULL); }
++/* Don't call _objc_rootAllocWithZone here: a class cluster's own +allocWithZone: picks the class of [[NSString alloc] init],
++ * and without it that gives a bare NSString, which answers no message of its own. */
++id _objc_rootAlloc(Class cls) { return objc_send1((id)cls, SELS.allocWithZone_, NULL); }
+ 
+ id _objc_rootAllocWithZone(Class cls, void *zone) {
+     (void)zone;
+diff --git a/runtime/src/weak.c b/runtime/src/weak.c
+index 9492705..fa0f547 100644
+--- a/runtime/src/weak.c
++++ b/runtime/src/weak.c
+@@ -26,7 +26,7 @@ static void weak_unregister(id obj, id *loc) {
+     if (!v->count) { vec_free(v); free(v); map_remove(&weak_table, obj); }
+ }
+ 
+-void weak_clear(id obj) {
++void objc_clear_deallocating(id obj) {
+     RLOCK_SCOPE(&weak_lock);
+     ptr_vec *v = map_get(&weak_table, obj);
+     if (!v) return;
