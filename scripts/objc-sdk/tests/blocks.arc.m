@@ -1,5 +1,5 @@
 // A block is an Objective-C object: ARC retains and releases it like one when another block, a property or a collection holds
-// it, and a weak reference to it becomes nil (Apple's "Blocks Programming Topics" and the ARC specification, section 7.5).
+// it, and a weak reference to it becomes nil (Apple's "Blocks Programming Topics" and the ARC specification, "Blocks").
 #include <stdio.h>
 #import <objc/NSObject.h>
 

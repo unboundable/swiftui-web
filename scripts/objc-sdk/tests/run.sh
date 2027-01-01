@@ -3,7 +3,7 @@
 # .arc.m one with ARC) with the threads SDK whose target directory (<bundle>/<sdk id>/wasm32-unknown-wasip1-threads)
 # is given, using the compiler and linker options of its toolset.json, and runs it under that wasmtime with threads
 # and exceptions on. Prints a PASS or FAIL line per program and exits 1 when any fails. TEST_SECONDS (default 120)
-# stops a program that hangs.
+# stops a program that hangs. Then it checks that the compiler refuses each file in refused/.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 T="$(cd "${1:?usage: run.sh <sdk-target-dir> <wasmtime>}" && pwd)"
@@ -47,6 +47,19 @@ for src in "$here"/*.c "$here"/*.cpp "$here"/*.m "$here"/*.mm; do
     echo "PASS $name: $(tail -1 "$out/$name.out")"
   else
     echo "FAIL $name (exit $rc), its whole output:"; sed 's/^/  /' "$out/$name.out"; status=1
+  fi
+done
+# Each file in refused/ holds code that cannot work on WebAssembly. Its first line is the error that the compiler must give.
+for src in "$here"/refused/*; do
+  [ -f "$src" ] || continue
+  name="refused/$(basename "$src")"
+  expected="error: $(sed -n '1s|^// ||p' "$src")"
+  if "$usr/bin/clang" "${common[@]}" "${c_options[@]}" -c "$src" -o "$out/refused.o" 2> "$out/refused.err"; then
+    echo "FAIL $name: it compiles"; status=1
+  elif grep -qF "$expected" "$out/refused.err"; then
+    echo "PASS $name"
+  else
+    echo "FAIL $name: another error, its whole output:"; sed 's/^/  /' "$out/refused.err"; status=1
   fi
 done
 exit "$status"

@@ -26,7 +26,23 @@ static void check(int ok, const char *what) {
     if (!ok) { printf("FAILED: %s\n", what); failures++; }
 }
 
+// +load runs before every constructor of the runtime that has no priority of its own.
+static Held *(^copiedInLoad)(void);
+@interface Loaded : NSObject
+@end
+@implementation Loaded
++ (void)load {
+    Held *held = [Held new];
+    copiedInLoad = Block_copy(^{ return held; });
+    [held release];
+}
+@end
+
 int main(void) {
+    check(alive == 1, "a block copied in +load retains its object");
+    Block_release(copiedInLoad);
+    check(alive == 0, "and releases it");
+
     Held *held = [Held new];
     Held *(^block)(void) = Block_copy(^{ return held; });
     [held release];
@@ -47,6 +63,13 @@ int main(void) {
     [object release];
     check(((int (^)(void))object)() == 2, "and lives until the last -release");
     [object release];
+
+    id local = ^{ return base; };
+    check([local retain] == local && [local autorelease] == local, "a block on the stack is not counted");
+    [local release];
+    int (^copied)(void) = [local copy];
+    check((id)copied != local && copied() == 2, "-copy moves it to the heap");
+    [copied release];
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

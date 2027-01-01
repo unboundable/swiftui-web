@@ -11,6 +11,8 @@ static void check(int ok, const char *what) {
     checks++;
     if (!ok) { printf("FAILED: %s\n", what); failures++; }
 }
+// Each phase prints its name first, so a trap names the phase that stopped.
+static void phase(const char *name) { printf("phase: %s\n", name); }
 
 typedef struct { double x, y, width, height; } Box;
 typedef struct { int only; } One;
@@ -20,9 +22,11 @@ typedef struct { int only; } One;
     int base;
 }
 - (int)number;
+- (Box)boxMovedBy:(double)distance;
 @end
 @implementation Parent
 - (int)number { return base + 1; }
+- (Box)boxMovedBy:(double)distance { return (Box){ base + distance, 6, 7, 8 }; }
 @end
 
 @interface Child : Parent {
@@ -47,9 +51,14 @@ typedef struct { int only; } One;
     struct objc_super parent = { self, [Parent class] };
     return ((int (*)(struct objc_super *, SEL))objc_msgSendSuper)(&parent, @selector(number));
 }
+- (Box)boxOfParent {
+    struct objc_super parent = { self, [Parent class] };
+    return ((Box (*)(struct objc_super *, SEL, double))objc_msgSendSuper)(&parent, @selector(boxMovedBy:), 10);
+}
+- (void)layout {}
 @end
 
-/* As React Native's RCT_CONVERT macros do it. */
+/* As React Native does it in RCT_CASE of RCTComponentData.mm and __PRIMITIVE_CASE of RCTModuleMethod.mm. */
 #define KEPT(result, name, ...) result (*name)(id, SEL, ##__VA_ARGS__) = (__typeof__(name))objc_msgSend
 
 static id (*const sameOfAll)(id, SEL, id) = (id (*)(id, SEL, id))objc_msgSend;
@@ -110,14 +119,46 @@ static void test_exceptions(Child *child) {
     check(caught == child, "an exception of the method reaches the caller");
 }
 
+// The first cast has the type of the second, except that it never returns. Don't make the functions static: then the compiler may take
+// the second one first, and nothing goes wrong.
+typedef void (*Last)(id, SEL) __attribute__((noreturn));
+void send_last(Child *child);
+int send_and_go_on(Child *child);
+__attribute__((noinline)) void send_last(Child *child) {
+    ((Last)objc_msgSend)(child, @selector(fail));
+}
+__attribute__((noinline)) int send_and_go_on(Child *child) {
+    ((void (*)(id, SEL))objc_msgSend)(child, @selector(layout));
+    return 1;
+}
+static void test_noreturn(Child *child) {
+    id caught = nil;
+    @try {
+        send_last(child);
+    } @catch (id exception) {
+        caught = exception;
+    }
+    check(caught == child && send_and_go_on(child) == 1, "code after a send runs when another cast of the same type never returns");
+}
+
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     Child *child = [[Child alloc] init];
+    phase("objects");
     test_object(child);
+    phase("a class");
     test_class();
+    phase("nil");
     test_nil();
+    phase("exceptions");
     test_exceptions(child);
+    phase("noreturn");
+    test_noreturn(child);
+    phase("super");
     child->base = 40;
     check([child numberOfParent] == 41 && [child number] == -1, "objc_msgSendSuper runs the method of the superclass on the same object");
+    Box box = [child boxOfParent];
+    check(box.x == 50 && box.y == 6 && box.width == 7 && box.height == 8, "objc_msgSendSuper with a struct as the result");
     [child release];
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;

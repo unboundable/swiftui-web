@@ -32,29 +32,50 @@ index fe4745b..6a13f7e 100644
  BLOCK_ABI void * _NSConcreteFinalizingBlock[32] = { 0 };
  BLOCK_ABI void * _NSConcreteWeakBlockVariable[32] = { 0 };
 diff --git a/runtime/src/blocks/runtime.c b/runtime/src/blocks/runtime.c
-index 4b7d4bf..09ec7aa 100644
+index 4b7d4bf..f5adcb8 100644
 --- a/runtime/src/blocks/runtime.c
 +++ b/runtime/src/blocks/runtime.c
-@@ -28,6 +28,13 @@
+@@ -28,6 +28,15 @@
  #define os_assert(_x) assert(_x)
  #endif
  
 +#if WITH_OBJC
-+/* Every reference to _NSConcreteMallocBlock is weak, here and in compiled code, and a weak reference does not link the object
-+ * file that defines it: blocks would have the class 0. This strong one links foundation-lite/Blocks.m. */
-+extern const int objc_block_classes_anchor;
-+static const int *const block_classes_anchor_ref __attribute__((used)) = &objc_block_classes_anchor;
++/* Don't set these from a constructor: +load and the constructors of a program run before it, and a block that they copy would not
++ * keep its objects. The references also link foundation-lite/Blocks.m. Every other reference to its classes is weak, here and in
++ * compiled code, and links nothing: blocks would have the class 0. */
++extern void objc_block_retain_object(const void *object);
++extern void objc_release(const void *object);
++extern void objc_block_destruct(const void *block);
 +#endif
 +
  #if !defined(__has_builtin)
  #define __has_builtin(builtin) 0
  #endif
+@@ -208,11 +217,17 @@ static void *(*_Block_allocator)(size_t, const bool isOne, const bool isObject)
+ static void (*_Block_deallocator)(const void *) = (void (*)(const void *))free;
+ static void (*_Block_assign)(void *value, void **destptr) = _Block_assign_default;
+ static void (*_Block_setHasRefcount)(const void *ptr, const bool hasRefcount) = _Block_setHasRefcount_default;
++#if WITH_OBJC
++static void (*_Block_retain_object)(const void *ptr) = objc_block_retain_object;
++static void (*_Block_release_object)(const void *ptr) = objc_release;
++static void (*_Block_destructInstance) (const void *aBlock) = objc_block_destruct;
++#else
+ static void (*_Block_retain_object)(const void *ptr) = _Block_retain_object_default;
+ static void (*_Block_release_object)(const void *ptr) = _Block_release_object_default;
++static void (*_Block_destructInstance) (const void *aBlock) = _Block_destructInstance_default;
++#endif
+ static void (*_Block_assign_weak)(const void *dest, void *ptr) = _Block_assign_weak_default;
+ static void (*_Block_memmove)(void *dest, void *src, unsigned long size) = _Block_memmove_default;
+-static void (*_Block_destructInstance) (const void *aBlock) = _Block_destructInstance_default;
+ 
+ 
+ #if HAVE_OBJC
 diff --git a/runtime/src/foundation-lite/Blocks.m b/runtime/src/foundation-lite/Blocks.m
 new file mode 100644
-index 0000000..dd8b011
+index 0000000..82b7e68
 --- /dev/null
 +++ b/runtime/src/foundation-lite/Blocks.m
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,53 @@
 +// swift-objc-wasm — Copyright 2026 Corey Earwood and the swift-objc-wasm contributors
 +// SPDX-License-Identifier: Apache-2.0 WITH Swift-exception
 +#import <objc/NSObject.h>
@@ -62,8 +83,8 @@ index 0000000..dd8b011
 +#include <objc/runtime.h>
 +#include "../blocks/Block_private.h"
 +
-+// Links this file, for blocks/runtime.c.
-+const int objc_block_classes_anchor = 0;
++void objc_block_retain_object(const void *object);
++void objc_block_destruct(const void *block);
 +
 +@interface NSBlock : NSObject
 +@end
@@ -104,13 +125,7 @@ index 0000000..dd8b011
 +- (BOOL)allowsWeakReference { return !_Block_isDeallocating(self); }
 +@end
 +
-+// WebAssembly checks the type of a call through a pointer, so the runtime's own functions, which return something, cannot go
-+// into the table.
-+static void retain(const void *object) { objc_retain((id)object); }
-+static void release(const void *object) { objc_release((id)object); }
-+static void destruct(const void *object) { objc_destructInstance((id)object); }
-+
-+__attribute__((constructor)) static void keep_objects_in_blocks(void) {
-+    static const Block_callbacks_RR callbacks = {sizeof callbacks, retain, release, destruct};
-+    _Block_use_RR2(&callbacks);
-+}
++// For the table of callbacks in blocks/runtime.c. WebAssembly checks the type of a call through a pointer, and objc_retain and
++// objc_destructInstance return something where a callback returns nothing.
++void objc_block_retain_object(const void *object) { objc_retain((id)object); }
++void objc_block_destruct(const void *block) { objc_destructInstance((id)block); }

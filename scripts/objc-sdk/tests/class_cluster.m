@@ -1,6 +1,6 @@
 // +alloc invokes +allocWithZone:, as Apple documents for NSObject, so a class cluster written in Objective-C (NSString,
-// NSArray, NSDictionary) gives its private subclass to [[Cluster alloc] init], to +new and to a class that inherits the
-// override, and a class without the override still gets an instance of its own with its variables set to 0.
+// NSArray, NSDictionary) gives its private subclass to [[Cluster alloc] init] and to +new, a class that inherits the override
+// makes its own class, and a class without the override still gets an instance of its own with its variables set to 0.
 #include <stdio.h>
 #import <objc/NSObject.h>
 #import <objc/runtime.h>

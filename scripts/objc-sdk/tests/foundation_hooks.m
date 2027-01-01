@@ -1,9 +1,11 @@
-// What an Objective-C Foundation calls in the runtime beside the public functions: objc_setExceptionPreprocessor (sees
+// The hooks that an Objective-C Foundation sets or calls in the runtime: objc_setExceptionPreprocessor (sees
 // each thrown object once, may replace it, is not asked again by a bare @throw, and returns the function set before),
 // objc_clear_deallocating (sets every weak reference to an object that CoreFoundation frees itself to nil), and
 // _protocol_getMethodTypeEncoding (the type of a protocol's method with the class names that the public types leave out), and
 // objc_setForwardHandler (is asked for the function to call when no class has the method).
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #import <objc/NSObject.h>
 #import <objc/objc-exception.h>
@@ -16,6 +18,8 @@ static void check(int ok, const char *what) {
     checks++;
     if (!ok) { printf("FAILED: %s\n", what); failures++; }
 }
+// Each phase prints its name first, so a trap names the phase that stopped.
+static void phase(const char *name) { printf("phase: %s\n", name); }
 
 @interface Problem : NSObject
 @end
@@ -101,24 +105,77 @@ static void test_clear_deallocating(void) {
     [other release];
 }
 
+static int freed = 0;
+@interface Freed : NSObject
+@end
+@implementation Freed
+- (void)dealloc {
+    freed++;
+    objc_clear_deallocating(self);
+    free(self);
+    if (0) [super dealloc];
+}
+@end
+
+// The runtime keeps the count of an object beside it, by its address.
+static void test_address_is_used_again(void) {
+    Freed *first = [[Freed alloc] init];
+    void *address = first;
+    [first retain];
+    [first release];
+    [first release];
+    Freed *next = nil;
+    for (int tries = 0; tries < 100 && (void *)next != address; tries++) next = [[Freed alloc] init];
+    check((void *)next == address && freed == 1, "a new object gets the address of one that was freed without -[NSObject dealloc]");
+    id weak = nil;
+    objc_initWeak(&weak, next);
+    check(weak == next, "a weak reference to it");
+    [next release];
+    check(freed == 2 && weak == nil, "its last release deallocates it");
+    objc_destroyWeak(&weak);
+}
+
+static id initial = nil;
+@interface Fragile : NSObject
++ (int)number;
+@end
+@implementation Fragile
++ (void)initialize { @throw initial; }
++ (int)number { return 7; }
+@end
+
+static void *send_to_fragile(void *number) {
+    *(int *)number = [Fragile number];
+    return NULL;
+}
+static void test_initialize_throws(void) {
+    initial = [[[Problem alloc] init] autorelease];
+    id thrown = nil;
+    @try {
+        [Fragile number];
+    } @catch (id exception) {
+        thrown = exception;
+    }
+    check(thrown == initial, "an exception of +initialize reaches the @catch around the message");
+    check([Fragile number] == 7, "the next message does not ask +initialize again");
+    int number = 0;
+    pthread_t thread;
+    pthread_create(&thread, NULL, send_to_fragile, &number);
+    pthread_join(thread, NULL);
+    check(number == 7, "another thread does not wait for the +initialize that threw");
+}
+
 @protocol Base
 - (Problem *)first:(Replacement *)argument;
 @end
 @protocol Derived <Base>
+- (void)sixth:(Replacement *)argument;
 - (int)second;
 + (Problem *)third;
 @optional
 - (void)fourth:(Problem *)argument;
+- (Problem *)seventh;
 + (Replacement *)fifth;
-@end
-
-/* Keeps the protocols in the program: one that no code names is not linked. */
-@interface Conformer : NSObject <Derived>
-@end
-@implementation Conformer
-- (Problem *)first:(Replacement *)argument { (void)argument; return nil; }
-- (int)second { return 2; }
-+ (Problem *)third { return nil; }
 @end
 
 static int is(const char *types, const char *expected) { return types && strcmp(types, expected) == 0; }
@@ -126,6 +183,8 @@ static int is(const char *types, const char *expected) { return types && strcmp(
 static void test_method_types(void) {
     Protocol *derived = @protocol(Derived);
     check(is(_protocol_getMethodTypeEncoding(derived, @selector(second), YES, YES), "i8@0:4"), "a required instance method");
+    check(is(_protocol_getMethodTypeEncoding(derived, @selector(sixth:), YES, YES), "v12@0:4@\"Replacement\"8"), "another required instance method");
+    check(is(_protocol_getMethodTypeEncoding(derived, @selector(seventh), NO, YES), "@\"Problem\"8@0:4"), "another optional instance method");
     check(is(_protocol_getMethodTypeEncoding(derived, @selector(third), YES, NO), "@\"Problem\"8@0:4"), "a required class method");
     check(is(_protocol_getMethodTypeEncoding(derived, @selector(fourth:), NO, YES), "v12@0:4@\"Problem\"8"), "an optional instance method");
     check(is(_protocol_getMethodTypeEncoding(derived, @selector(fifth), NO, NO), "@\"Replacement\"8@0:4"), "an optional class method");
@@ -146,6 +205,7 @@ static void test_method_types(void) {
 @end
 @interface Receiver (Unknown) // no code has these two
 - (double)half:(double)number;
+- (double)halfThroughStub:(double)number;
 - (id)nobodyHasThis;
 @end
 @interface SubReceiver : Receiver
@@ -156,11 +216,12 @@ static int asked = 0;
 static id askedFor = nil;
 static SEL askedSelector = NULL;
 static double forwarded_half(id receiver, SEL sel, double number) { return receiver == askedFor && sel == askedSelector ? number / 2 : -1; }
-static IMP forward(id receiver, SEL sel) {
+static IMP forward(id receiver, SEL sel, const char **types) {
+    (void)types;
     asked++;
     askedFor = receiver;
     askedSelector = sel;
-    return sel == @selector(half:) ? (IMP)forwarded_half : NULL;
+    return sel == @selector(half:) || sel == @selector(halfThroughStub:) ? (IMP)forwarded_half : NULL;
 }
 
 static SEL unrecognized = NULL;
@@ -182,6 +243,11 @@ static void test_forward_handler(void) {
     check([below half:7] == 3.5 && askedFor == below, "the handler gets the object that the message was sent to");
     check([below halfOfSuper:9] == 4.5 && askedFor == below, "a message to super is forwarded too");
     check([receiver knownHalf:3] == 1.5 && asked == 4, "the handler is not asked for a method that exists");
+    IMP kept = [receiver methodForSelector:@selector(half:)];
+    check(((double (*)(id, SEL, double))kept)(receiver, @selector(half:), 3) == 1.5, "-methodForSelector: gives a function that forwards");
+    IMP stub = class_getMethodImplementation([Receiver class], @selector(half:));
+    class_addMethod([Receiver class], @selector(halfThroughStub:), stub, "d@:d");
+    check([receiver halfThroughStub:3] == 1.5 && [receiver halfThroughStub:5] == 2.5, "a method whose implementation is the one of a missing method is forwarded");
     id thrown = nil;
     @try {
         [receiver nobodyHasThis];
@@ -196,11 +262,18 @@ static void test_forward_handler(void) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     void *pool = objc_autoreleasePoolPush();
-    check([Conformer conformsToProtocol:@protocol(Derived)], "the class adopts the protocol");
+    phase("the exception preprocessor");
     test_preprocessor();
+    phase("an exception of +initialize");
+    test_initialize_throws();
+    phase("objects that are freed without -[NSObject dealloc]");
     test_clear_deallocating();
+    test_address_is_used_again();
+    phase("the types of a protocol's methods");
     test_method_types();
+    phase("the forward handler");
     test_forward_handler();
     objc_autoreleasePoolPop(pool);
     printf("%d checks, %d failures\n", checks, failures);

@@ -115,7 +115,7 @@ void objc_forwardFrame(uint64_t *arguments, uint64_t *result, int is_struct) {
     if (selector == @selector(echo::::)) *result = arguments[5];
     if (selector == @selector(refuse:)) @throw as_id(arguments[2]);
 }
-static IMP forward(id receiver, SEL selector) { (void)receiver, (void)selector; return (IMP)signature(expected)->forward; }
+static IMP forward(id receiver, SEL selector, const char **types) { (void)receiver, (void)selector, (void)types; return (IMP)signature(expected)->forward; }
 
 static void forwards(void) {
     objc_setForwardHandler((void *)forward, NULL);

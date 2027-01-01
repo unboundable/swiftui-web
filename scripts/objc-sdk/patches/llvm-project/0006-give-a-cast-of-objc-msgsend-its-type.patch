@@ -1,21 +1,21 @@
 diff --git a/clang/lib/CodeGen/CGExprConstant.cpp b/clang/lib/CodeGen/CGExprConstant.cpp
-index 00f5797..e234bbd 100644
+index 0cc468c..1892cbd 100644
 --- a/clang/lib/CodeGen/CGExprConstant.cpp
 +++ b/clang/lib/CodeGen/CGExprConstant.cpp
-@@ -2478,6 +2478,8 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
+@@ -2236,6 +2236,8 @@ ConstantLValueEmitter::tryEmitBase(const APValue::LValueBase &base) {
      };
  
      if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
-+      if (llvm::Function *Typed = CGM.getTypedObjCMessenger(FD, DestType))
++      if (llvm::Function *Typed = CGM.getTypedObjCMessenger(FD, DestType, SourceLocation()))
 +        return ConstantLValue(Typed);
        llvm::Constant *C = CGM.getRawFunctionPointer(FD);
        if (FD->getType()->isCFIUncheckedCalleeFunctionType())
          C = llvm::NoCFIValue::get(cast<llvm::GlobalValue>(C));
 diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
-index bd5a07c..fc8e2c3 100644
+index 44931d0..bfacb58 100644
 --- a/clang/lib/CodeGen/CGExprScalar.cpp
 +++ b/clang/lib/CodeGen/CGExprScalar.cpp
-@@ -2602,6 +2602,15 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+@@ -2442,6 +2442,16 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
    case CK_BlockPointerToObjCPointerCast:
    case CK_AnyPointerToBlockPointerCast:
    case CK_BitCast: {
@@ -25,14 +25,15 @@ index bd5a07c..fc8e2c3 100644
 +      Named = Address->getSubExpr()->IgnoreParens();
 +    if (const auto *Ref = dyn_cast<DeclRefExpr>(Named))
 +      if (const auto *FD = dyn_cast<FunctionDecl>(Ref->getDecl()))
-+        if (llvm::Function *Typed = CGF.CGM.getTypedObjCMessenger(FD, DestTy))
++        if (llvm::Function *Typed = CGF.CGM.getTypedObjCMessenger(
++                FD, DestTy, CE->getExprLoc()))
 +          return Typed;
 +
      Value *Src = Visit(E);
      llvm::Type *SrcTy = Src->getType();
      llvm::Type *DstTy = ConvertType(DestTy);
 diff --git a/clang/lib/CodeGen/CGObjC.cpp b/clang/lib/CodeGen/CGObjC.cpp
-index 448348d..8be773e 100644
+index 24b6ce7..02d33dd 100644
 --- a/clang/lib/CodeGen/CGObjC.cpp
 +++ b/clang/lib/CodeGen/CGObjC.cpp
 @@ -10,6 +10,7 @@
@@ -43,28 +44,52 @@ index 448348d..8be773e 100644
  #include "CGDebugInfo.h"
  #include "CGObjCRuntime.h"
  #include "CodeGenFunction.h"
-@@ -4141,4 +4142,86 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
+@@ -4126,4 +4127,110 @@ void CodeGenModule::emitAtAvailableLinkGuard() {
    }
  }
  
 +/// One objc_msgSend cannot pass on arguments that it does not know, because
 +/// WebAssembly checks the type of each call through a pointer. So a cast gives
 +/// a function of exactly that type, which looks the method up and calls it.
++/// Don't ask for Objective-C here: C and C++ files send messages this way too,
++/// and there SEL is a pointer to struct objc_selector.
 +llvm::Function *
 +CodeGenModule::getTypedObjCMessenger(const FunctionDecl *Messenger,
-+                                     QualType PointerTy) {
-+  if (!getTriple().isOSBinFormatWasm() || !getLangOpts().ObjC ||
-+      !Messenger->getIdentifier() || !PointerTy->isFunctionPointerType())
++                                     QualType PointerTy, SourceLocation Loc) {
++  if (!getTriple().isOSBinFormatWasm() || !Messenger->getIdentifier() ||
++      !Messenger->isExternC() || !PointerTy->isFunctionPointerType())
 +    return nullptr;
 +  const bool IsSuper = Messenger->getName() == "objc_msgSendSuper";
 +  if (!IsSuper && Messenger->getName() != "objc_msgSend")
 +    return nullptr;
-+  const CanQualType FnTy =
-+      PointerTy->getPointeeType()->getCanonicalTypeUnqualified();
++  // Don't keep noreturn: the name of the function does not show it, so a cast
++  // without it would get the same function, and lose the code after the call.
++  const auto *Given = PointerTy->getPointeeType()->castAs<FunctionType>();
++  const QualType Returning(
++      getContext().adjustFunctionType(Given,
++                                      Given->getExtInfo().withNoReturn(false)),
++      0);
++  const CanQualType FnTy = Returning->getCanonicalTypeUnqualified();
 +  const auto *Proto = dyn_cast<FunctionProtoType>(FnTy);
-+  if (!Proto || Proto->isVariadic() || Proto->getNumParams() < 2 ||
-+      !Proto->getParamType(1)->isObjCSelType())
++  if (!Proto || Proto->getNumParams() < 2)
 +    return nullptr;
++  const QualType Second = Proto->getParamType(1);
++  const RecordDecl *InC = nullptr;
++  if (const auto *Pointer = Second->getAs<PointerType>())
++    InC = Pointer->getPointeeType()->getAsRecordDecl();
++  if (!Second->isObjCSelType() && !(InC && InC->getName() == "objc_selector"))
++    return nullptr;
++  if (Proto->isVariadic()) {
++    Error(Loc, "on WebAssembly objc_msgSend has no function for a method with "
++               "variable arguments; write a message expression, or call the "
++               "result of objc_msgLookup");
++    return nullptr;
++  }
++  if (!getTypes().isFuncTypeConvertible(Proto)) {
++    Error(Loc, "on WebAssembly a cast of objc_msgSend needs the definition of "
++               "each struct in the type of the method");
++    return nullptr;
++  }
 +
 +  SmallString<128> Name(Messenger->getName());
 +  llvm::raw_svector_ostream Out(Name);
@@ -131,17 +156,18 @@ index 448348d..8be773e 100644
 +
  CGObjCRuntime::~CGObjCRuntime() {}
 diff --git a/clang/lib/CodeGen/CodeGenModule.h b/clang/lib/CodeGen/CodeGenModule.h
-index e0be93d..88cbcbf 100644
+index cb013fe..a41882d 100644
 --- a/clang/lib/CodeGen/CodeGenModule.h
 +++ b/clang/lib/CodeGen/CodeGenModule.h
-@@ -1030,6 +1030,11 @@ public:
+@@ -1018,6 +1018,12 @@ public:
    // Return the function body address of the given function.
    llvm::Constant *GetFunctionStart(const ValueDecl *Decl);
  
 +  /// libobjc-wasm: the function that objc_msgSend or objc_msgSendSuper stands
 +  /// for when it is cast to PointerTy, or null for any other function or type.
++  /// A type that no such function can have is an error at Loc.
 +  llvm::Function *getTypedObjCMessenger(const FunctionDecl *Messenger,
-+                                        QualType PointerTy);
++                                        QualType PointerTy, SourceLocation Loc);
 +
    /// Return a function pointer for a reference to the given function.
    /// This correctly handles weak references, but does not apply a

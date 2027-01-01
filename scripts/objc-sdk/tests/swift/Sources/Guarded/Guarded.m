@@ -9,6 +9,13 @@ void GuardedThrow(void) {
     @throw [NSObject new];
 }
 
+@implementation GuardedObject
+- (void)doesNotRecognizeSelector:(SEL)selector {
+    (void)selector;
+    @throw self;
+}
+@end
+
 typedef struct { const char *type; void (*call)(void *, const uint64_t *, uint64_t *); void *forward; } Signature;
 extern Signature __start_objc_signatures[], __stop_objc_signatures[];
 

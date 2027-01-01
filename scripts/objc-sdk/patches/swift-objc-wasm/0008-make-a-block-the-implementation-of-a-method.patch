@@ -1,5 +1,5 @@
 diff --git a/runtime/include/objc/runtime.h b/runtime/include/objc/runtime.h
-index cbd3975..ec84bdb 100644
+index 94b9e01..b122bbe 100644
 --- a/runtime/include/objc/runtime.h
 +++ b/runtime/include/objc/runtime.h
 @@ -4,8 +4,8 @@
@@ -13,7 +13,7 @@ index cbd3975..ec84bdb 100644
   */
  #ifndef _OBJC_RUNTIME_H_
  #define _OBJC_RUNTIME_H_
-@@ -138,6 +138,12 @@ OBJC_EXPORT struct objc_method_description * _Nonnull method_getDescription(Meth
+@@ -140,6 +140,12 @@ OBJC_EXPORT struct objc_method_description * _Nonnull method_getDescription(Meth
  OBJC_EXPORT IMP _Nonnull method_setImplementation(Method _Nonnull m, IMP _Nonnull imp);
  OBJC_EXPORT void method_exchangeImplementations(Method _Nonnull m1, Method _Nonnull m2);
  
@@ -28,10 +28,10 @@ index cbd3975..ec84bdb 100644
  OBJC_EXPORT const char * _Nullable ivar_getName(Ivar _Nonnull v);
 diff --git a/runtime/src/block_imp.c b/runtime/src/block_imp.c
 new file mode 100644
-index 0000000..95ba797
+index 0000000..87e5123
 --- /dev/null
 +++ b/runtime/src/block_imp.c
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,171 @@
 +// swift-objc-wasm — Copyright 2026 Corey Earwood and the swift-objc-wasm contributors
 +// SPDX-License-Identifier: Apache-2.0 WITH Swift-exception
 +#include "internal.h"
@@ -146,15 +146,10 @@ index 0000000..95ba797
 +    unsigned n = 0;
 +    type[n++] = letter(encoding);
 +    if (*type == 's') type[n++] = 'i';
-+    for (const char *p = enc_skip_offset(enc_skip_type(encoding)); *p; p = enc_skip_offset(p)) {
++    for (const char *p = enc_skip_offset(enc_skip_type(encoding)); *p; p = enc_skip_offset(enc_skip_type(p))) {
 +        if (n == 15) return false;
 +        char parameter = letter(p);
 +        type[n++] = parameter == 's' ? 'i' : parameter;
-+        p = enc_skip_type(p);
-+        if (*p == '<') {   /* the type of a block that is a parameter: @?<v@?@> */
-+            unsigned depth = 0;
-+            do { depth += (*p == '<') - (*p == '>'); } while (*++p && depth);
-+        }
 +    }
 +    type[n] = 0;
 +    return true;
