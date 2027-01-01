@@ -12,14 +12,18 @@ index 00f5797..e234bbd 100644
        if (FD->getType()->isCFIUncheckedCalleeFunctionType())
          C = llvm::NoCFIValue::get(cast<llvm::GlobalValue>(C));
 diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
-index bd5a07c..3521d11 100644
+index bd5a07c..fc8e2c3 100644
 --- a/clang/lib/CodeGen/CGExprScalar.cpp
 +++ b/clang/lib/CodeGen/CGExprScalar.cpp
-@@ -2602,6 +2602,11 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
+@@ -2602,6 +2602,15 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
    case CK_BlockPointerToObjCPointerCast:
    case CK_AnyPointerToBlockPointerCast:
    case CK_BitCast: {
-+    if (const auto *Ref = dyn_cast<DeclRefExpr>(E->IgnoreParenCasts()))
++    const Expr *Named = E->IgnoreParenCasts();
++    if (const auto *Address = dyn_cast<UnaryOperator>(Named);
++        Address && Address->getOpcode() == UO_AddrOf)
++      Named = Address->getSubExpr()->IgnoreParens();
++    if (const auto *Ref = dyn_cast<DeclRefExpr>(Named))
 +      if (const auto *FD = dyn_cast<FunctionDecl>(Ref->getDecl()))
 +        if (llvm::Function *Typed = CGF.CGM.getTypedObjCMessenger(FD, DestTy))
 +          return Typed;

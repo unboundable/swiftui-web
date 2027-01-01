@@ -63,6 +63,9 @@ static void test_object(Child *child) {
     KEPT(id, same, id);
     check(same(child, @selector(same:), child) == child, "an object as argument and result");
     static id (*inFunction)(id, SEL, id) = (void *)objc_msgSend;
+    id (*address)(id, SEL, id) = (id (*)(id, SEL, id))&objc_msgSend;
+    static id (*staticAddress)(id, SEL, id) = (id (*)(id, SEL, id))(&objc_msgSend);
+    check(address(child, @selector(same:), child) == child && staticAddress(child, @selector(same:), child) == child, "the function with an address sign");
     check(sameOfAll(child, @selector(same:), child) == child && inFunction(child, @selector(same:), child) == child, "the value of a static variable");
     KEPT(double, half, double, float);
     check(half(child, @selector(half:of:), 3, 0.25f) == 1.75, "floating point arguments and result");
