@@ -38,6 +38,11 @@ static inline int GuardedMessage(void) {
 double MixByType(id object);    // -mix:and:with:, which takes a double, a long long and a float and returns a double
 int SetLevelByType(id object);  // -setLevel:, the setter of a float property, with 0.5
 
+// The result says whether `flags` has `flag`, and `only` whether it has no other.
+@interface GuardedObject (Flags)
+- (BOOL)has:(int)flag in:(int)flags only:(BOOL *)only;
+@end
+
 // From then on -forwardedWith:and:and: gives the sum of its arguments, through the code for its type. Only Swift sends that message,
 // and no class has the method. Don't send a message of its type in an Objective-C file either: the test would pass without the patch.
 void ForwardByType(void);

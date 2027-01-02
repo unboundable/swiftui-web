@@ -17,6 +17,13 @@ void GuardedThrow(void) {
 }
 @end
 
+@implementation GuardedObject (Flags)
+- (BOOL)has:(int)flag in:(int)flags only:(BOOL *)only {
+    *only = !(flags & ~flag);
+    return flags & flag;
+}
+@end
+
 static BOOL call_by_type(const char *type, id object, const char *name, uint64_t *slots, void *result) {
     SEL selector = sel_registerName(name);
     slots[0] = (uintptr_t)object;

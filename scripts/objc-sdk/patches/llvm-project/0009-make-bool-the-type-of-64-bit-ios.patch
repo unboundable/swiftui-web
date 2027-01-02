@@ -1,0 +1,13 @@
+diff --git a/clang/lib/Basic/Targets/WebAssembly.h b/clang/lib/Basic/Targets/WebAssembly.h
+index 57b366c..b971dec 100644
+--- a/clang/lib/Basic/Targets/WebAssembly.h
++++ b/clang/lib/Basic/Targets/WebAssembly.h
+@@ -93,6 +93,8 @@ public:
+     PtrDiffType = SignedLong;
+     IntPtrType = SignedLong;
+     HasUnalignedAccess = true;
++    // libobjc-wasm: don't leave BOOL a signed char. On 64-bit iOS it is a bool.
++    UseSignedCharForObjCBool = false;
+   }
+ 
+   StringRef getABI() const override;
