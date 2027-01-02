@@ -1,0 +1,26 @@
+diff --git a/expected/wasm32-wasip1-threads/predefined-macros.txt b/expected/wasm32-wasip1-threads/predefined-macros.txt
+index f691c85..1031ca6 100644
+--- a/expected/wasm32-wasip1-threads/predefined-macros.txt
++++ b/expected/wasm32-wasip1-threads/predefined-macros.txt
+@@ -2776,7 +2776,7 @@
+ #define __NEED_wchar_t 
+ #define __NEED_wctype_t 
+ #define __NEED_wint_t 
+-#define __OBJC_BOOL_IS_BOOL 0
++#define __OBJC_BOOL_IS_BOOL 1
+ #define __OPENCL_MEMORY_SCOPE_ALL_SVM_DEVICES 3
+ #define __OPENCL_MEMORY_SCOPE_DEVICE 2
+ #define __OPENCL_MEMORY_SCOPE_SUB_GROUP 4
+diff --git a/expected/wasm32-wasip1/predefined-macros.txt b/expected/wasm32-wasip1/predefined-macros.txt
+index 66f4c4c..d18ddbf 100644
+--- a/expected/wasm32-wasip1/predefined-macros.txt
++++ b/expected/wasm32-wasip1/predefined-macros.txt
+@@ -2773,7 +2773,7 @@
+ #define __NEED_wchar_t 
+ #define __NEED_wctype_t 
+ #define __NEED_wint_t 
+-#define __OBJC_BOOL_IS_BOOL 0
++#define __OBJC_BOOL_IS_BOOL 1
+ #define __OPENCL_MEMORY_SCOPE_ALL_SVM_DEVICES 3
+ #define __OPENCL_MEMORY_SCOPE_DEVICE 2
+ #define __OPENCL_MEMORY_SCOPE_SUB_GROUP 4
