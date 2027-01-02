@@ -147,7 +147,7 @@ prepare_sources() {
     export GIT_AUTHOR_NAME=objc-sdk-linux GIT_AUTHOR_EMAIL=objc-sdk-linux@users.noreply.github.com
     export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
     subject="swift-objc-wasm $OBJC_TAG patch series"
-    # Give both trees the digest of every patch here, not of patches/$repo: patches/swift-objc-wasm/0002 reaches swift
+    # Give every tree the digest of every patch here, not of patches/$repo: patches/swift-objc-wasm/0002 reaches swift
     # through apply-stdlib-patches.py below, which skips a tree it has patched before, so only a changed subject
     # stops an old tree from building with an edited patch.
     if [ "$VARIANT" = threads ]; then
