@@ -1,0 +1,213 @@
+diff --git a/runtime/include/objc/NSObject.h b/runtime/include/objc/NSObject.h
+index 156737b..f35eb00 100644
+--- a/runtime/include/objc/NSObject.h
++++ b/runtime/include/objc/NSObject.h
+@@ -19,85 +19,85 @@ typedef struct _NSZone NSZone;
+ 
+ @protocol NSObject
+ 
+-- (BOOL)isEqual:(id _Nullable)object;
++- (BOOL)isEqual:(id)object;
+ @property (readonly) NSUInteger hash;
+ 
+-@property (readonly) Class _Nonnull superclass;
+-- (Class _Nonnull)class OBJC_SWIFT_UNAVAILABLE("use 'type(of: anObject)' instead");
+-- (instancetype _Nonnull)self;
++@property (readonly) Class superclass;
++- (Class)class OBJC_SWIFT_UNAVAILABLE("use 'type(of: anObject)' instead");
++- (instancetype)self;
+ 
+-- (id _Nullable)performSelector:(SEL _Nonnull)aSelector;
+-- (id _Nullable)performSelector:(SEL _Nonnull)aSelector withObject:(id _Nullable)object;
+-- (id _Nullable)performSelector:(SEL _Nonnull)aSelector withObject:(id _Nullable)object1 withObject:(id _Nullable)object2;
++- (id)performSelector:(SEL)aSelector;
++- (id)performSelector:(SEL)aSelector withObject:(id)object;
++- (id)performSelector:(SEL)aSelector withObject:(id)object1 withObject:(id)object2;
+ 
+ - (BOOL)isProxy;
+ 
+-- (BOOL)isKindOfClass:(Class _Nonnull)aClass;
+-- (BOOL)isMemberOfClass:(Class _Nonnull)aClass;
+-- (BOOL)conformsToProtocol:(Protocol * _Nonnull)aProtocol;
++- (BOOL)isKindOfClass:(Class)aClass;
++- (BOOL)isMemberOfClass:(Class)aClass;
++- (BOOL)conformsToProtocol:(Protocol *)aProtocol;
+ 
+-- (BOOL)respondsToSelector:(SEL _Nonnull)aSelector;
++- (BOOL)respondsToSelector:(SEL)aSelector;
+ 
+-- (instancetype _Nonnull)retain OBJC_ARC_UNAVAILABLE;
++- (instancetype)retain OBJC_ARC_UNAVAILABLE;
+ - (oneway void)release OBJC_ARC_UNAVAILABLE;
+-- (instancetype _Nonnull)autorelease OBJC_ARC_UNAVAILABLE;
++- (instancetype)autorelease OBJC_ARC_UNAVAILABLE;
+ - (NSUInteger)retainCount OBJC_ARC_UNAVAILABLE;
+ 
+-- (struct _NSZone * _Nullable)zone OBJC_ARC_UNAVAILABLE;
++- (struct _NSZone *)zone OBJC_ARC_UNAVAILABLE;
+ 
+-@property (readonly, copy) NSString * _Nonnull description;
++@property (readonly, copy) NSString *description;
+ @optional
+-@property (readonly, copy) NSString * _Nonnull debugDescription;
++@property (readonly, copy) NSString *debugDescription;
+ 
+ @end
+ 
+ 
+ OBJC_ROOT_CLASS
+ @interface NSObject <NSObject> {
+-    Class _Nonnull isa OBJC_ISA_AVAILABILITY;
++    Class isa OBJC_ISA_AVAILABILITY;
+ }
+ 
+ + (void)load;
+ 
+ + (void)initialize;
+-- (instancetype _Nonnull)init OBJC_DESIGNATED_INITIALIZER;
++- (instancetype)init OBJC_DESIGNATED_INITIALIZER;
+ 
+-+ (instancetype _Nonnull)new OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
+-+ (instancetype _Nonnull)allocWithZone:(struct _NSZone * _Nullable)zone OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
+-+ (instancetype _Nonnull)alloc OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
+++ (instancetype)new OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
+++ (instancetype)allocWithZone:(struct _NSZone *)zone OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
+++ (instancetype)alloc OBJC_SWIFT_UNAVAILABLE("use object initializers instead");
+ - (void)dealloc OBJC_SWIFT_UNAVAILABLE("use 'deinit' to define a de-initializer");
+ 
+-- (id _Nonnull)copy;
+-- (id _Nonnull)mutableCopy;
++- (id)copy;
++- (id)mutableCopy;
+ 
+-+ (id _Nonnull)copyWithZone:(struct _NSZone * _Nullable)zone OBJC_ARC_UNAVAILABLE;
+-+ (id _Nonnull)mutableCopyWithZone:(struct _NSZone * _Nullable)zone OBJC_ARC_UNAVAILABLE;
+++ (id)copyWithZone:(struct _NSZone *)zone OBJC_ARC_UNAVAILABLE;
+++ (id)mutableCopyWithZone:(struct _NSZone *)zone OBJC_ARC_UNAVAILABLE;
+ 
+-+ (BOOL)instancesRespondToSelector:(SEL _Nonnull)aSelector;
+-+ (BOOL)conformsToProtocol:(Protocol * _Nonnull)protocol;
+-- (IMP _Nonnull)methodForSelector:(SEL _Nonnull)aSelector;
+-+ (IMP _Nonnull)instanceMethodForSelector:(SEL _Nonnull)aSelector;
+-- (void)doesNotRecognizeSelector:(SEL _Nonnull)aSelector;
+++ (BOOL)instancesRespondToSelector:(SEL)aSelector;
+++ (BOOL)conformsToProtocol:(Protocol *)protocol;
++- (IMP)methodForSelector:(SEL)aSelector;
+++ (IMP)instanceMethodForSelector:(SEL)aSelector;
++- (void)doesNotRecognizeSelector:(SEL)aSelector;
+ 
+-- (id _Nullable)forwardingTargetForSelector:(SEL _Nonnull)aSelector;
+-- (void)forwardInvocation:(NSInvocation * _Nonnull)anInvocation OBJC_SWIFT_UNAVAILABLE("");
+-- (NSMethodSignature * _Nullable)methodSignatureForSelector:(SEL _Nonnull)aSelector OBJC_SWIFT_UNAVAILABLE("");
++- (id)forwardingTargetForSelector:(SEL)aSelector;
++- (void)forwardInvocation:(NSInvocation *)anInvocation OBJC_SWIFT_UNAVAILABLE("");
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector OBJC_SWIFT_UNAVAILABLE("");
+ 
+-+ (NSMethodSignature * _Nullable)instanceMethodSignatureForSelector:(SEL _Nonnull)aSelector OBJC_SWIFT_UNAVAILABLE("");
+++ (NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)aSelector OBJC_SWIFT_UNAVAILABLE("");
+ 
+ - (BOOL)allowsWeakReference OBJC_ARC_UNAVAILABLE;
+ - (BOOL)retainWeakReference OBJC_ARC_UNAVAILABLE;
+ 
+-+ (BOOL)isSubclassOfClass:(Class _Nonnull)aClass;
+++ (BOOL)isSubclassOfClass:(Class)aClass;
+ 
+-+ (BOOL)resolveClassMethod:(SEL _Nonnull)sel;
+-+ (BOOL)resolveInstanceMethod:(SEL _Nonnull)sel;
+++ (BOOL)resolveClassMethod:(SEL)sel;
+++ (BOOL)resolveInstanceMethod:(SEL)sel;
+ 
+ + (NSUInteger)hash;
+-+ (Class _Nonnull)superclass;
+-+ (Class _Nonnull)class OBJC_SWIFT_UNAVAILABLE("use 'aClass.self' instead");
+-+ (NSString * _Nonnull)description;
+-+ (NSString * _Nonnull)debugDescription;
+++ (Class)superclass;
+++ (Class)class OBJC_SWIFT_UNAVAILABLE("use 'aClass.self' instead");
+++ (NSString *)description;
+++ (NSString *)debugDescription;
+ 
+ @end
+ 
+diff --git a/runtime/include/objc/ObjectiveC.apinotes b/runtime/include/objc/ObjectiveC.apinotes
+index 5c91c65..3e13aff 100644
+--- a/runtime/include/objc/ObjectiveC.apinotes
++++ b/runtime/include/objc/ObjectiveC.apinotes
+@@ -8,6 +8,14 @@
+ # one where no Foundation is loaded), so `override var description` matched two and reading it
+ # was ambiguous. Swift sees the runtime's as __description and __debugDescription; the
+ # Objective-C selectors are unchanged.
++#
++# Apple's NSObject.h says nothing about nullability, so that a pod can write `- (nullable instancetype)init`,
++# which clang refuses over a _Nonnull one. Apple's notes give Swift the types below instead, and the
++# runtime's do the same: `NSObject()` is not optional, and `isEqual(_:)` takes an Any?. The header of
++# v0.1.8 and earlier has _Nonnull and _Nullable of its own, and with that header these notes also give
++# `perform(_:)` the Unmanaged<AnyObject>! of Apple's SDK.
++#
++# Don't leave a parameter out of a Nullability list: a method with a list gets nonnull for each missing one.
+ Name: ObjectiveC
+ Protocols:
+ - Name: NSObject
+@@ -15,15 +23,62 @@ Protocols:
+   - Name: description
+     PropertyKind: Instance
+     SwiftPrivate: true
++    Nullability: N
+   - Name: debugDescription
+     PropertyKind: Instance
+     SwiftPrivate: true
++    Nullability: N
++  Methods:
++  - Selector: "self"
++    MethodKind: Instance
++    NullabilityOfRet: N
++  - Selector: "isEqual:"
++    MethodKind: Instance
++    Nullability: [O]
++  - Selector: "isKindOfClass:"
++    MethodKind: Instance
++    Nullability: [N]
++  - Selector: "isMemberOfClass:"
++    MethodKind: Instance
++    Nullability: [N]
++  - Selector: "conformsToProtocol:"
++    MethodKind: Instance
++    Nullability: [N]
++  - Selector: "performSelector:"
++    MethodKind: Instance
++    NullabilityOfRet: U
++    Nullability: [U]
++  - Selector: "performSelector:withObject:"
++    MethodKind: Instance
++    NullabilityOfRet: U
++    Nullability: [U, U]
++  - Selector: "performSelector:withObject:withObject:"
++    MethodKind: Instance
++    NullabilityOfRet: U
++    Nullability: [U, U, U]
+ Classes:
+ - Name: NSObject
+   Methods:
+   - Selector: description
+     MethodKind: Class
+     SwiftPrivate: true
++    NullabilityOfRet: N
+   - Selector: debugDescription
+     MethodKind: Class
+     SwiftPrivate: true
++    NullabilityOfRet: N
++  - Selector: "init"
++    MethodKind: Instance
++    NullabilityOfRet: N
++  - Selector: "copy"
++    MethodKind: Instance
++    NullabilityOfRet: N
++  - Selector: "mutableCopy"
++    MethodKind: Instance
++    NullabilityOfRet: N
++  - Selector: "conformsToProtocol:"
++    MethodKind: Class
++    Nullability: [N]
++  - Selector: "isSubclassOfClass:"
++    MethodKind: Class
++    Nullability: [N]

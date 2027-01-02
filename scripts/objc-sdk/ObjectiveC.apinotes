@@ -9,17 +9,41 @@
 # was ambiguous. Swift sees the runtime's as __description and __debugDescription; the
 # Objective-C selectors are unchanged.
 #
-# The runtime's header marks -performSelector: and its two withObject: forms as returning
-# `id _Nullable`, so Swift saw `Unmanaged<AnyObject>?` and `perform(_:).takeUnretainedValue()`,
-# as Apple's SDK lets it be written, did not compile. Apple's header leaves that return's
-# nullability unspecified, so Swift sees `Unmanaged<AnyObject>!`; these notes say the same.
-# A method's notes that give a nullability treat every parameter they leave out as nonnull, so
-# each parameter is listed too, unspecified as in Apple's header (`Selector!`, `Any!`): without
-# that, passing an optional object to `perform(_:with:)` no longer compiled.
+# Apple's NSObject.h says nothing about nullability, so that a pod can write `- (nullable instancetype)init`,
+# which clang refuses over a _Nonnull one. Apple's notes give Swift the types below instead, and the
+# runtime's do the same: `NSObject()` is not optional, and `isEqual(_:)` takes an Any?. The header of
+# v0.1.8 and earlier has _Nonnull and _Nullable of its own, and with that header these notes also give
+# `perform(_:)` the Unmanaged<AnyObject>! of Apple's SDK.
+#
+# Don't leave a parameter out of a Nullability list: a method with a list gets nonnull for each missing one.
 Name: ObjectiveC
 Protocols:
 - Name: NSObject
+  Properties:
+  - Name: description
+    PropertyKind: Instance
+    SwiftPrivate: true
+    Nullability: N
+  - Name: debugDescription
+    PropertyKind: Instance
+    SwiftPrivate: true
+    Nullability: N
   Methods:
+  - Selector: "self"
+    MethodKind: Instance
+    NullabilityOfRet: N
+  - Selector: "isEqual:"
+    MethodKind: Instance
+    Nullability: [O]
+  - Selector: "isKindOfClass:"
+    MethodKind: Instance
+    Nullability: [N]
+  - Selector: "isMemberOfClass:"
+    MethodKind: Instance
+    Nullability: [N]
+  - Selector: "conformsToProtocol:"
+    MethodKind: Instance
+    Nullability: [N]
   - Selector: "performSelector:"
     MethodKind: Instance
     NullabilityOfRet: U
@@ -32,19 +56,29 @@ Protocols:
     MethodKind: Instance
     NullabilityOfRet: U
     Nullability: [U, U, U]
-  Properties:
-  - Name: description
-    PropertyKind: Instance
-    SwiftPrivate: true
-  - Name: debugDescription
-    PropertyKind: Instance
-    SwiftPrivate: true
 Classes:
 - Name: NSObject
   Methods:
   - Selector: description
     MethodKind: Class
     SwiftPrivate: true
+    NullabilityOfRet: N
   - Selector: debugDescription
     MethodKind: Class
     SwiftPrivate: true
+    NullabilityOfRet: N
+  - Selector: "init"
+    MethodKind: Instance
+    NullabilityOfRet: N
+  - Selector: "copy"
+    MethodKind: Instance
+    NullabilityOfRet: N
+  - Selector: "mutableCopy"
+    MethodKind: Instance
+    NullabilityOfRet: N
+  - Selector: "conformsToProtocol:"
+    MethodKind: Class
+    Nullability: [N]
+  - Selector: "isSubclassOfClass:"
+    MethodKind: Class
+    Nullability: [N]
