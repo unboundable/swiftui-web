@@ -134,6 +134,7 @@ print("phase: a BOOL between Swift and Objective-C")
 var only: ObjCBool = true
 let hasFlag = GuardedObject().has(0x100, in: 0x300, only: &only) && !only.boolValue
 let hasNone = !GuardedObject().has(0x400, in: 0, only: &only) && only.boolValue
+let yes = [ReadyAsInt(target), Int32(GuardedObject().number(true)), Int32(GuardedObject().number(false))]
 let readyType = String(cString: method_getTypeEncoding(class_getInstanceMethod(Derived.self, #selector(Derived.isReady))!)!)
 print("phase: a weak reference to a Swift object that goes")
 var plain: Plain? = Plain()
@@ -148,7 +149,7 @@ print("Updated realized on both threads; Base<Int> named \(names[0]) and \(names
       "Derived.one() summed to \((0..<threadCount).map { sums[$0] }) of \(sends) each; counted \(counter.pointee); " +
       "the header's @catch returned \(caught) and \(caughtMessage); the link-time @catch returned \(linkTimeCaught); " +
       "the call by type returned \(mixed), and the setter \(levelSet) with the level \(target.level); " +
-      "the forwarded message returned \(forwarded); the flags were \(hasFlag) and \(hasNone), and the type of isReady \(readyType); the weak reference was \(aliveBefore) and then \(aliveAfter)")
+      "the forwarded message returned \(forwarded); the flags were \(hasFlag) and \(hasNone), YES and NO as numbers \(yes), and the type of isReady \(readyType); the weak reference was \(aliveBefore) and then \(aliveAfter)")
 exit(sendsMatch && namesMatch && counter.pointee == threadCount * increments && caught == 1 && caughtMessage == 1 && linkTimeCaught == 1 &&
-     mixed == 20.75 && levelSet == 1 && target.level == 0.5 && forwarded == 20.75 && hasFlag && hasNone && readyType.hasPrefix("B") &&
+     mixed == 20.75 && levelSet == 1 && target.level == 0.5 && forwarded == 20.75 && hasFlag && hasNone && yes == [1, 1, 0] && readyType.hasPrefix("B") &&
      aliveBefore == 1 && aliveAfter == 0 ? 0 : 1)

@@ -29,8 +29,12 @@ int main() {
     check([lamp has:0x200 in:flags] && ![lamp has:0x400 in:flags], "as the result of a method");
     lamp.lit = flags & 0x100;
     check(lamp.isLit, "as the value of a property");
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(lamp, @selector(setLit:), flags & 0x400);
-    check(!lamp.isLit, "and as an argument");
+    auto set_lit = (void (*)(id, SEL, BOOL))objc_msgSend;
+    set_lit(lamp, @selector(setLit:), flags & 0x400);
+    bool cleared = !lamp.isLit;
+    set_lit(lamp, @selector(setLit:), flags & 0x200);
+    check(cleared && lamp.isLit, "and as an argument");
+    check(__OBJC_BOOL_IS_BOOL, "the type that clang itself gives YES");
     check(std::is_same_v<BOOL, bool>, "BOOL and bool are one type");
     check(!strcmp(@encode(BOOL), "B") && !strcmp(@encode(__typeof__(YES)), "B"), "its type");
     check(method_getTypeEncoding(class_getInstanceMethod(Lamp.class, @selector(isLit)))[0] == 'B', "the type of a method");
