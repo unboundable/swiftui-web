@@ -22,7 +22,7 @@ int main() {
     const void *object = send<const void *>(type, sel_registerName("new"));
     check(object != nullptr, "a message to a class");
     check(send<const void *>(object, sel_registerName("self")) == object, "a message to an object");
-    check(send<signed char>(object, sel_registerName("isKindOfClass:"), type) == 1, "a message with an argument");
+    check(send<BOOL>(object, sel_registerName("isKindOfClass:"), type), "a message with an argument");
     using Self = const void *(const void *, SEL);
     check(reinterpret_cast<Self *>(&objc_msgSend)(object, sel_registerName("self")) == object, "a cast that is called at once");
     check(reinterpret_cast<Self &>(objc_msgSend)(object, sel_registerName("self")) == object, "a reference");

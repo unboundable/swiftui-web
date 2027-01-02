@@ -1,0 +1,56 @@
+diff --git a/runtime/include/objc/objc-internal.h b/runtime/include/objc/objc-internal.h
+index 11c0f10..28bb34d 100644
+--- a/runtime/include/objc/objc-internal.h
++++ b/runtime/include/objc/objc-internal.h
+@@ -27,6 +27,10 @@ OBJC_EXPORT BOOL objc_isUniquelyReferenced(id _Nullable obj);
+ typedef void (*_objc_classCopyFixupHandler)(Class _Nonnull oldClass, Class _Nonnull newClass);
+ OBJC_EXPORT void _objc_setClassCopyFixupHandler(_objc_classCopyFixupHandler _Nonnull newFixupHandler);
+ 
++/* A Foundation can define this function. The runtime calls it once, when every class is known and before the first +load. Don't start a
++ * Foundation from a constructor: a +load may use all of its classes, and every +load runs before the constructors that have no number. */
++OBJC_EXPORT void _objc_foundation_start(void) __attribute__((weak));
++
+ /* Root implementations of NSObject's reference counting and allocation. */
+ OBJC_EXPORT id _Nonnull _objc_rootRetain(id _Nonnull obj);
+ OBJC_EXPORT void _objc_rootRelease(id _Nonnull obj);
+diff --git a/runtime/src/class.c b/runtime/src/class.c
+index 95947e0..74bdbb3 100644
+--- a/runtime/src/class.c
++++ b/runtime/src/class.c
+@@ -431,12 +431,12 @@ void stub_set_class(struct objc_class_stub *stub, Class cls) {
+ 
+ /* ---- +load ---- */
+ 
+-/* Only a +load implemented by the class itself (its base list), not by a category. */
++/* The +load of the class itself. Don't look it up as a message does: that finds the +load of a category, which runs by itself, and
++ * the one of the class would never run. */
+ static IMP class_own_load(Class cls) {
+-    method_t *m = class_find_method_here(cls->isa, SELS.load);
+-    if (!m || vec_contains(&cls_rw(cls->isa)->methods, (void *)0)) return NULL;
+     const class_ro_t *mro = cls_ro(cls->isa);
+-    return (mro->baseMethodList && method_list_find(mro->baseMethodList, SELS.load) == m) ? m->imp : NULL;
++    method_t *m = mro->baseMethodList ? method_list_find(mro->baseMethodList, SELS.load) : NULL;
++    return m ? m->imp : NULL;
+ }
+ 
+ /* +load runs without the runtime lock, like +initialize. */
+diff --git a/runtime/src/image.c b/runtime/src/image.c
+index 1ce226f..fb9e126 100644
+--- a/runtime/src/image.c
++++ b/runtime/src/image.c
+@@ -69,11 +69,15 @@ void objc_load_images(void) {
+         for (void **p = SECTION_BEGIN(objc_nlclslist); p < SECTION_END(objc_nlclslist); p++)
+             if (*p) class_realize((Class)*p);
+     }
++    if (_objc_foundation_start) _objc_foundation_start();
+ 
++    /* Don't leave this pool out: nothing releases what a +load autoreleases on the first thread before the program ends. */
++    void *pool = objc_autoreleasePoolPush();
+     for (void **p = SECTION_BEGIN(objc_nlclslist); p < SECTION_END(objc_nlclslist); p++)
+         if (*p) class_call_load((Class)*p);
+     for (void **p = SECTION_BEGIN(objc_nlcatlist); p < SECTION_END(objc_nlcatlist); p++)
+         if (*p) category_call_load((category_t *)*p);
++    objc_autoreleasePoolPop(pool);
+ }
+ 
+ __attribute__((constructor(101))) static void objc_init(void) {

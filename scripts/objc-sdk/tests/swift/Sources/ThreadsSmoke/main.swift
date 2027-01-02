@@ -12,7 +12,8 @@
 // object does not recognize. Next it calls LinkTimeGuarded's @try function, which
 // wasm-ld compiles from bitcode; it returns 1 only if the toolset gives wasm-ld the exception options. Then it lets
 // Objective-C call a method of Derived by its type, for which swift-frontend writes the code, and sends a message that no
-// class has to an object that forwards it. Last, Objective-C holds a weak reference to a Swift object that goes. Each
+// class has to an object that forwards it. A BOOL goes to and from Objective-C, where it is a bool. The members of NSObject have
+// the optional types that they have with Apple's SDK. Last, Objective-C holds a weak reference to a Swift object that goes. Each
 // phase prints its name first, so a hang or a trap names the phase that stopped.
 import Guarded
 import LinkTimeGuarded
@@ -26,6 +27,7 @@ class Base<T>: NSObject {}
 final class Derived: Base<Int> {
     @objc dynamic func one() -> Int { 1 }
     @objc dynamic var level: Float = 0
+    @objc dynamic func isReady() -> Bool { true }
     @objc(mix:and:with:) dynamic func mix(_ a: Double, _ b: Int64, _ c: Float) -> Double { a + Double(b) + Double(c) }
 }
 
@@ -47,7 +49,8 @@ let arrivals = UnsafeMutablePointer<Int>.allocate(capacity: 1)
 let sums = UnsafeMutablePointer<Int>.allocate(capacity: threadCount)
 let names = UnsafeMutablePointer<String>.allocate(capacity: threadCount)
 let counter = UnsafeMutablePointer<Int>.allocate(capacity: 1)
-let lock = NSObject()
+// Don't drop this type: with a header that says nothing of nullability, and without the API notes of the SDK, a new object is optional.
+let lock: NSObject = NSObject()
 pthread_mutex_init(gateLock, nil)
 pthread_cond_init(gateOpened, nil)
 arrivals.initialize(to: 0)
@@ -129,6 +132,34 @@ let levelSet = SetLevelByType(target)
 print("phase: a message from Swift to an object that forwards it")
 ForwardByType()
 let forwarded = GuardedObject().forwarded(with: 0.5, and: 20, and: 0.25)
+print("phase: a BOOL between Swift and Objective-C")
+var only: ObjCBool = true
+let hasFlag = GuardedObject().has(0x100, in: 0x300, only: &only) && !only.boolValue
+let hasNone = !GuardedObject().has(0x400, in: 0, only: &only) && only.boolValue
+let yes = [ReadyAsInt(target), Int32(GuardedObject().number(true)), Int32(GuardedObject().number(false))]
+let readyType = String(cString: method_getTypeEncoding(class_getInstanceMethod(Derived.self, #selector(Derived.isReady))!)!)
+print("phase: the optional types of NSObject")
+// Don't call these methods in place of naming them: a call unwraps a result of type T! without a word. Clang does not report a note with a
+// wrong selector either.
+let anyObject = NSObject()
+let types: [(Any.Type, Any.Type)] = [
+    (type(of: { NSObject() }), (() -> NSObject).self),
+    (type(of: anyObject.copy), (() -> Any).self),
+    (type(of: anyObject.mutableCopy), (() -> Any).self),
+    (type(of: anyObject.`self`), (() -> NSObject).self),
+    (type(of: anyObject.isEqual), ((Any?) -> Bool).self),
+    (type(of: anyObject.isKind), ((AnyClass) -> Bool).self),
+    (type(of: anyObject.isMember), ((AnyClass) -> Bool).self),
+    (type(of: anyObject.conforms(to:)), ((Protocol) -> Bool).self),
+    (type(of: NSObject.isSubclass(of:)), ((AnyClass) -> Bool).self),
+    (type(of: anyObject.perform(_:)), ((Selector?) -> Unmanaged<AnyObject>?).self),
+    (type(of: anyObject.perform(_:with:)), ((Selector?, Any?) -> Unmanaged<AnyObject>?).self),
+    (type(of: anyObject.perform(_:with:with:)), ((Selector?, Any?, Any?) -> Unmanaged<AnyObject>?).self),
+    (type(of: anyObject.forwardingTarget(for:)), ((Selector?) -> Any?).self),
+    (type(of: { anyObject.superclass }), (() -> AnyClass?).self),
+    (type(of: { NSObject.superclass() }), (() -> AnyClass?).self),
+]
+let otherTypes = types.filter { $0 != $1 }.map { "\($0) in place of \($1)" }
 print("phase: a weak reference to a Swift object that goes")
 var plain: Plain? = Plain()
 WatchWeakly(plain!)
@@ -142,7 +173,7 @@ print("Updated realized on both threads; Base<Int> named \(names[0]) and \(names
       "Derived.one() summed to \((0..<threadCount).map { sums[$0] }) of \(sends) each; counted \(counter.pointee); " +
       "the header's @catch returned \(caught) and \(caughtMessage); the link-time @catch returned \(linkTimeCaught); " +
       "the call by type returned \(mixed), and the setter \(levelSet) with the level \(target.level); " +
-      "the forwarded message returned \(forwarded); the weak reference was \(aliveBefore) and then \(aliveAfter)")
+      "the forwarded message returned \(forwarded); the flags were \(hasFlag) and \(hasNone), YES and NO as numbers \(yes), and the type of isReady \(readyType); the wrong types were \(otherTypes); the weak reference was \(aliveBefore) and then \(aliveAfter)")
 exit(sendsMatch && namesMatch && counter.pointee == threadCount * increments && caught == 1 && caughtMessage == 1 && linkTimeCaught == 1 &&
-     mixed == 20.75 && levelSet == 1 && target.level == 0.5 && forwarded == 20.75 &&
-     aliveBefore == 1 && aliveAfter == 0 ? 0 : 1)
+     mixed == 20.75 && levelSet == 1 && target.level == 0.5 && forwarded == 20.75 && hasFlag && hasNone && yes == [1, 1, 0] && readyType.hasPrefix("B") &&
+     otherTypes.isEmpty && aliveBefore == 1 && aliveAfter == 0 ? 0 : 1)

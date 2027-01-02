@@ -16,5 +16,6 @@ let package = Package(
         // libswiftCxx. Building it proves that swift-frontend compiles a C++ call that may throw.
         .target(name: "CxxTwice"),
         .target(name: "CxxCaller", dependencies: ["CxxTwice"], swiftSettings: [.interoperabilityMode(.Cxx)]),
+        .target(name: "OptionalResults"),
     ]
 )

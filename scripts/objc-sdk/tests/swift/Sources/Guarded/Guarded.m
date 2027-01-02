@@ -17,6 +17,19 @@ void GuardedThrow(void) {
 }
 @end
 
+@implementation GuardedObject (Flags)
+- (BOOL)has:(int)flag in:(int)flags only:(BOOL *)only {
+    *only = !(flags & ~flag);
+    return flags & flag;
+}
+- (int)number:(BOOL)value { return value; }
+@end
+// Don't read the result as a BOOL: clang relies on its being 0 or 1, and another number that Swift gave would pass for YES.
+int ReadyAsInt(id object) {
+    SEL selector = sel_registerName("isReady");
+    return ((int (*)(id, SEL))objc_msgLookup(object, selector))(object, selector);
+}
+
 static BOOL call_by_type(const char *type, id object, const char *name, uint64_t *slots, void *result) {
     SEL selector = sel_registerName(name);
     slots[0] = (uintptr_t)object;

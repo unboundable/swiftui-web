@@ -1,0 +1,64 @@
+diff --git a/runtime/include/objc/objc.h b/runtime/include/objc/objc.h
+index 358ec40..83781fc 100644
+--- a/runtime/include/objc/objc.h
++++ b/runtime/include/objc/objc.h
+@@ -34,10 +34,11 @@ typedef void (*IMP)(void /* id, SEL, ... */ );
+ typedef id _Nullable (*IMP)(id _Nonnull, SEL _Nonnull, ...);
+ #endif
+ 
+-/// BOOL is `signed char`, as on 32-bit Darwin; ObjCBool in Swift wraps Int8.
+-#define OBJC_BOOL_IS_BOOL 0
++/// Don't make BOOL a `signed char`, as it is on 32-bit Darwin: `BOOL found = flags & 0x100` is YES on 64-bit iOS, and would be NO.
++/// clang (UseSignedCharForObjCBool) and ObjCBool in Swift have the same type.
++#define OBJC_BOOL_IS_BOOL 1
+ #define OBJC_BOOL_DEFINED
+-typedef signed char BOOL;
++typedef bool BOOL;
+ 
+ #if __has_feature(objc_bool)
+ #   define YES __objc_yes
+diff --git a/runtime/overlay/ObjectiveC.swift b/runtime/overlay/ObjectiveC.swift
+index 251970a..5c83599 100644
+--- a/runtime/overlay/ObjectiveC.swift
++++ b/runtime/overlay/ObjectiveC.swift
+@@ -14,7 +14,7 @@
+ //
+ // Ported from stdlib/public/Darwin/ObjectiveC/ObjectiveC.swift at
+ // swift-5.2-RELEASE for platforms whose Objective-C runtime is libobjc-wasm:
+-// the Darwin-only Bool-backed ObjCBool variant, the overlay shims and the
++// the Int8-backed ObjCBool variant of 32-bit Darwin, the overlay shims and the
+ // CVarArg conformance are gone, autoreleasepool calls the runtime directly, and
+ // the types are Sendable. The compiler looks up `ObjCBool`, `Selector` and
+ // `NSZone` in this module.
+@@ -30,26 +30,21 @@ import ObjectiveC
+ 
+ /// The Objective-C BOOL type.
+ ///
+-/// On WebAssembly, as on 32-bit Darwin, Objective-C's BOOL type is a "signed
+-/// char". The Clang importer imports it as ObjCBool.
++/// On WebAssembly, as on 64-bit iOS, Objective-C's BOOL type is C's "bool".
++/// The Clang importer imports it as ObjCBool.
+ @frozen
+ public struct ObjCBool : ExpressibleByBooleanLiteral, Sendable {
+-  @usableFromInline var _value: Int8
+-
+-  @_transparent
+-  init(_ value: Int8) {
+-    self._value = value
+-  }
++  @usableFromInline var _value: Bool
+ 
+   @_transparent
+   public init(_ value: Bool) {
+-    self._value = value ? 1 : 0
++    self._value = value
+   }
+ 
+   /// The value of `self`, expressed as a `Bool`.
+   @_transparent
+   public var boolValue: Bool {
+-    return _value != 0
++    return _value
+   }
+ 
+   /// Create an instance initialized to `value`.

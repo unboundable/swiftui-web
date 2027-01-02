@@ -25,6 +25,8 @@ TAR="$OUT/$SDK_ID-$host.artifactbundle.tar.gz"
 T="$BUNDLE/$SDK_ID/$TRIPLE"
 USR="$T/swift.xctoolchain/usr"
 [ -f "$TAR" ] && [ -d "$T" ] || fail "no $host bundle in $OUT; run bundle.sh $host first"
+cmp "$OBJC_SDK_SCRIPTS/ObjectiveC.apinotes" "$T/WASI.sdk/include/objc/ObjectiveC.apinotes" ||
+  fail "the bundle's API notes, which patches/swift-objc-wasm/0012 writes, are not scripts/objc-sdk/ObjectiveC.apinotes; change both"
 
 if [ "$host" = linux-x86_64 ]; then
   use_stock_toolchain
@@ -50,16 +52,31 @@ fi
 
 # Keep the SDK under test out of SwiftPM's per-user store, where it would replace an installed published SDK.
 sdks="$OUT/swift-sdks"
-rm -rf "$sdks"
+scratch="$OUT/swift-test-build"
+# Don't keep the last build for a new SDK: SwiftPM does not see that its headers changed, and builds nothing again.
+rm -rf "$sdks" "$scratch"
 swift sdk install --swift-sdks-path "$sdks" "$TAR"
 package="$OBJC_SDK_SCRIPTS/tests/swift"
-scratch="$OUT/swift-test-build"
 build=(swift build --package-path "$package" --scratch-path "$scratch" --swift-sdks-path "$sdks" --swift-sdk "$SDK_ID" -c release)
 if ! "${build[@]}" --target CxxCaller; then
   echo "FAIL CxxCaller: swift-frontend does not compile a C++-interop call that may throw (patches/swift/0001)"
   exit 1
 fi
 echo "PASS CxxCaller: swift-frontend compiles a C++-interop call that may throw"
+notes="the API notes (patches/swift-objc-wasm/0012)"
+if said="$("${build[@]}" --target OptionalResults 2>&1)"; then
+  fail "OptionalResults compiles, so $notes do not say that a class can have no superclass"
+fi
+expected="$(awk -F ' // ' '/^let / { print NR ":" $2 }' "$package/Sources/OptionalResults/OptionalResults.swift")"
+[ -n "$expected" ] || fail "OptionalResults.swift has no line that Swift must complain of"
+while IFS=: read -r line text; do
+  grep -F "OptionalResults.swift:$line:" <<< "$said" | grep -F "$text" > /dev/null || {
+    echo "FAIL OptionalResults: Swift does not say \"$text\" of line $line, so $notes are wrong, or something else is. The whole output:"
+    sed 's/^/  /' <<< "$said"
+    exit 1
+  }
+done <<< "$expected"
+echo "PASS OptionalResults: Swift sees that a superclass and a forwarding target can be nil"
 "${build[@]}" --product ThreadsSmoke
 bin="$("${build[@]}" --show-bin-path)"
 [ "$(head -c 2 "$bin/LinkTimeGuarded.build/LinkTimeGuarded.m.o")" = BC ] ||

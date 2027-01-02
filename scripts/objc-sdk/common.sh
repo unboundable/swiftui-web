@@ -147,21 +147,30 @@ prepare_sources() {
     export GIT_AUTHOR_NAME=objc-sdk-linux GIT_AUTHOR_EMAIL=objc-sdk-linux@users.noreply.github.com
     export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
     subject="swift-objc-wasm $OBJC_TAG patch series"
-    # Give both trees the digest of every patch here, not of patches/$repo: patches/swift-objc-wasm/0002 reaches swift
+    # Give every tree the digest of every patch here, not of patches/$repo: patches/swift-objc-wasm/0002 reaches swift
     # through apply-stdlib-patches.py below, which skips a tree it has patched before, so only a changed subject
     # stops an old tree from building with an edited patch.
     if [ "$VARIANT" = threads ]; then
       subject+=" and the threads patches, sha256 $(our_patches_sha256 | cut -c1-12)"
     fi
-    for repo in swift llvm-project; do
+    for repo in swift llvm-project wasi-libc; do
       ours=()
+      tag="$SWIFT_TAG"
       if [ "$VARIANT" = threads ] && [ -d "$OBJC_SDK_SCRIPTS/patches/$repo" ]; then
         ours=("$OBJC_SDK_SCRIPTS/patches/$repo"/*.patch)
       fi
-      if [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$repo" rev-parse "$SWIFT_TAG^{commit}")" ]; then
+      if [ ! -d "$OBJC/patches/$repo" ] && [ "${#ours[@]}" = 0 ]; then
+        continue
+      fi
+      if [ "$repo" = wasi-libc ]; then
+        tag="$(git -C "$repo" describe --tags --abbrev=0)"
+      fi
+      if [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$repo" rev-parse "$tag^{commit}")" ]; then
         # Do not use `git am` here: swift/0001-0003 and llvm-project/0001 are plain `git diff` files with no mail
         # header, and `git am` stops on them with "Patch format detection failed."
-        git -C "$repo" apply --3way "$OBJC/patches/$repo"/*.patch
+        if [ -d "$OBJC/patches/$repo" ]; then
+          git -C "$repo" apply --3way "$OBJC/patches/$repo"/*.patch
+        fi
         if [ "${#ours[@]}" -gt 0 ]; then
           git -C "$repo" apply --3way "${ours[@]}"
         fi
@@ -169,7 +178,7 @@ prepare_sources() {
         git -C "$repo" commit --quiet -m "$subject"
       fi
       [ "$(git -C "$repo" log -1 --format=%s)" = "$subject" ] ||
-        fail "$SRC/$repo holds another build's patches, not \"$subject\"; run git -C $SRC/$repo reset --hard $SWIFT_TAG and git -C $SRC/$repo clean -fd, then build again"
+        fail "$SRC/$repo holds another build's patches, not \"$subject\"; run git -C $SRC/$repo reset --hard $tag and git -C $SRC/$repo clean -fd, then build again"
     done
   )
   python3 "$OBJC/toolchain/apply-patches.py" "$SRC"
