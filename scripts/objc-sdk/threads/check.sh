@@ -60,6 +60,15 @@ if ! "${build[@]}" --target CxxCaller; then
   exit 1
 fi
 echo "PASS CxxCaller: swift-frontend compiles a C++-interop call that may throw"
+refusals="$("${build[@]}" --target OptionalSuperclass 2>&1)" || true
+for line in $(grep -n 'superclass' "$package/Sources/OptionalSuperclass/OptionalSuperclass.swift" | grep ': AnyClass' | cut -d: -f1); do
+  grep -q "OptionalSuperclass.swift:$line:.*must be unwrapped" <<< "$refusals" || {
+    echo "FAIL OptionalSuperclass: line $line compiles, so ObjectiveC.apinotes does not say that a class can have no superclass. The whole output:"
+    sed 's/^/  /' <<< "$refusals"
+    exit 1
+  }
+done
+echo "PASS OptionalSuperclass: Swift asks for an unwrapping of each superclass"
 "${build[@]}" --product ThreadsSmoke
 bin="$("${build[@]}" --show-bin-path)"
 [ "$(head -c 2 "$bin/LinkTimeGuarded.build/LinkTimeGuarded.m.o")" = BC ] ||

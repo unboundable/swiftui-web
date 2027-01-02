@@ -130,7 +130,7 @@ index 156737b..f35eb00 100644
  @end
  
 diff --git a/runtime/include/objc/ObjectiveC.apinotes b/runtime/include/objc/ObjectiveC.apinotes
-index 5c91c65..3e13aff 100644
+index 5c91c65..45c8043 100644
 --- a/runtime/include/objc/ObjectiveC.apinotes
 +++ b/runtime/include/objc/ObjectiveC.apinotes
 @@ -8,6 +8,14 @@
@@ -148,7 +148,7 @@ index 5c91c65..3e13aff 100644
  Name: ObjectiveC
  Protocols:
  - Name: NSObject
-@@ -15,15 +23,62 @@ Protocols:
+@@ -15,15 +23,72 @@ Protocols:
    - Name: description
      PropertyKind: Instance
      SwiftPrivate: true
@@ -157,6 +157,9 @@ index 5c91c65..3e13aff 100644
      PropertyKind: Instance
      SwiftPrivate: true
 +    Nullability: N
++  - Name: superclass
++    PropertyKind: Instance
++    Nullability: O
 +  Methods:
 +  - Selector: "self"
 +    MethodKind: Instance
@@ -211,3 +214,10 @@ index 5c91c65..3e13aff 100644
 +  - Selector: "isSubclassOfClass:"
 +    MethodKind: Class
 +    Nullability: [N]
++  - Selector: "superclass"
++    MethodKind: Class
++    NullabilityOfRet: O
++  - Selector: "forwardingTargetForSelector:"
++    MethodKind: Instance
++    NullabilityOfRet: O
++    Nullability: [U]

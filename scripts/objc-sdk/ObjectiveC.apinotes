@@ -28,6 +28,9 @@ Protocols:
     PropertyKind: Instance
     SwiftPrivate: true
     Nullability: N
+  - Name: superclass
+    PropertyKind: Instance
+    Nullability: O
   Methods:
   - Selector: "self"
     MethodKind: Instance
@@ -82,3 +85,10 @@ Classes:
   - Selector: "isSubclassOfClass:"
     MethodKind: Class
     Nullability: [N]
+  - Selector: "superclass"
+    MethodKind: Class
+    NullabilityOfRet: O
+  - Selector: "forwardingTargetForSelector:"
+    MethodKind: Instance
+    NullabilityOfRet: O
+    Nullability: [U]
